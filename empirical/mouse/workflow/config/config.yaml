@@ -1,0 +1,67 @@
+project_root: /share/guerrerolab/baturne5/deer_mouse_gulf_islands
+results_dir: /share/guerrerolab/baturne5/deer_mouse_gulf_islands/analysis/reseq_snakemake
+
+run_manifest: /share/guerrerolab/baturne5/deer_mouse_gulf_islands/workflows/reseq/config/runs.tsv
+sample_manifest: /share/guerrerolab/baturne5/deer_mouse_gulf_islands/workflows/reseq/config/samples.tsv
+biological_sample_manifest: /share/guerrerolab/baturne5/deer_mouse_gulf_islands/workflows/reseq/config/biological_samples.tsv
+contig_manifest: /share/guerrerolab/baturne5/deer_mouse_gulf_islands/workflows/reseq/config/contigs.tsv
+inversion_manifest: /share/guerrerolab/baturne5/deer_mouse_gulf_islands/workflows/reseq/config/inversions.tsv
+
+popgen:
+  # This existing environment contains scikit-allel 1.3.13, NumPy, pandas,
+  # and matplotlib. envs/popgen.yaml records the reproducible specification.
+  # It is invoked explicitly because the established Slurm profile deliberately
+  # does not enable per-rule conda deployment for the completed reseq workflow.
+  python: /usr/local/usrapps/guerrerolab/baturne5/envs/bcftools/bin/python
+  published_genotypes: /share/guerrerolab/baturne5/deer_mouse_gulf_islands/metadata/source/published_inversion_genotypes.tsv
+  window_size: 5000
+  # Analyze 1 Mb beyond each published breakpoint. The completed 100-kb
+  # flank calls are reused; only the additional outer 900 kb are called.
+  flank_bp: 1000000
+  completed_flank_bp: 100000
+  tajima_min_sites: 3
+  plot_smoothing_windows: 15
+
+ld:
+  # Howell et al. compared empirical LD out to 1 Mb. Ten-kb bins give 100
+  # points across that range; pair sampling avoids writing enormous PLINK LD
+  # tables while remaining an unbiased estimate of the within-bin mean.
+  max_distance_bp: 1000000
+  bin_size_bp: 10000
+  pairs_per_bin: 50000
+  # This matches the paper's literal PLINK --mac 1 setting. PLINK treats the
+  # threshold as inclusive, so use 2 to implement literal singleton removal.
+  min_mac: 1
+  seed: 20261113
+
+reference_accession: GCF_003704035.1
+reference_source: /share/guerrerolab/baturne5/deer_mouse_gulf_islands/data/reference/GCF_003704035.1_HU_Pman_2.1.3_genomic.fna
+
+# Completed, non-replicate libraries selected for the initial pipeline pilot.
+# No Saturna library had both FASTQs complete when this pilot was selected.
+pilot_samples:
+  - FSB18
+  - FSB43
+  - FSB103
+
+trimming:
+  sliding_window: "4:15"
+  min_length: 36
+
+calling:
+  populations:
+    - maple_ridge
+    - saturna
+    - pender
+  site_filters:
+    qd_min: 5.0
+    sor_max: 3.0
+    fs_max: 60.0
+    mq_min: 40.0
+    mq_rank_sum_min: -12.5
+    read_pos_rank_sum_min: -8.0
+    excess_het_max: 15.0
+  genotype_filters:
+    dp_min: 8
+    dp_max: 52
+    gq_min: 25

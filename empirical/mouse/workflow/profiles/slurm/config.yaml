@@ -1,0 +1,26 @@
+executor: slurm
+# The normal QOS permits this user 1,024 concurrent CPUs. Use floor(90%) so the
+# workflow leaves headroom for interactive work and unrelated jobs. An explicit
+# value is required because this controller itself runs in a one-CPU Slurm
+# allocation; "all" would otherwise scale every worker rule down to one thread.
+cores: 921
+# Match the proven sedge concurrency ceiling. This limits simultaneous shared-
+# filesystem pressure while the 921-core budget remains an upper safety bound.
+jobs: 32
+# MarkDuplicates may need tens of GB of temporary spill space per large sample.
+# Ten slots keep its aggregate shared-scratch allowance at about 1 TB when each
+# job is provisioned for up to 100 GB; actual space is allocated only as used.
+resources:
+  - markdup_slots=10
+scheduler: greedy
+latency-wait: 180
+rerun-incomplete: true
+printshellcmds: true
+show-failed-logs: true
+default-resources:
+  mem_mb: 2048
+  runtime: 60
+  disk_mb: 5000
+  slurm_partition: compute_partners
+  qos: short
+  slurm_account: guerrerolab_cpu

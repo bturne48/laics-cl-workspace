@@ -1,0 +1,10 @@
+metric	value
+bioproject	PRJNA1337437
+runs	83
+analysis_libraries	83
+biological_samples	79
+technical_replicates	4
+maple_ridge_biological_samples	32
+saturna_biological_samples	31
+pender_biological_samples	16
+ena_missing_fastq_runs	4

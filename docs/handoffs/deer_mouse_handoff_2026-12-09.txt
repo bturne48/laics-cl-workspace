@@ -1,0 +1,469 @@
+Absolutely. Here is a paste-ready handoff for another agent.
+
+---
+
+# Gulf Islands deer-mouse project handoff
+
+## Project goal
+
+The current goal is to reproduce and extend the inversion-scale population-genetic analysis from Howell et al. 2025 for Gulf Islands deer mice.
+
+The immediate focus is `inv3.0`:
+
+- Calculate windowed diversity within standard and inverted homokaryotypes.
+- Calculate divergence between those homokaryotypes.
+- Visualize patterns across the inversion and its breakpoints.
+- Compare the empirical results with LAiCS inversion-model predictions.
+
+We do **not** currently need to rerun demographic inference. The earlier BioProjects `PRJNA687993`, `PRJNA688305`, and `PRJNA816517` were investigated but are not the selected dataset.
+
+## Dataset and provenance
+
+Selected dataset:
+
+- NCBI BioProject: `PRJNA1337437`
+- Howell et al. 2025, *Molecular Biology and Evolution*
+- DOI: `10.1093/molbev/msaf254`
+- Reference assembly: `GCF_003704035.1`, HU_Pman_2.1.3
+
+Project root:
+
+`/share/guerrerolab/baturne5/deer_mouse_gulf_islands`
+
+The archive contains:
+
+- 83 paired-end WGS libraries.
+- 79 biological mice.
+- Four independently prepared technical-replicate libraries.
+- 32 Maple Ridge mice.
+- 31 Saturna mice.
+- 16 Pender mice.
+
+The public FASTQs are consolidated per SRA library. The authors originally had approximately 17–18 lane pairs per mouse, so this workflow uses one read group per archived SRA library and cannot reconstruct the original lane-level provenance.
+
+Important files:
+
+- [Project README](/share/guerrerolab/baturne5/deer_mouse_gulf_islands/README.md)
+- [Workflow README](/share/guerrerolab/baturne5/deer_mouse_gulf_islands/workflows/reseq/README.md)
+- [Published inversion genotypes](/share/guerrerolab/baturne5/deer_mouse_gulf_islands/metadata/source/published_inversion_genotypes.tsv)
+- [Inversion coordinates](/share/guerrerolab/baturne5/deer_mouse_gulf_islands/workflows/reseq/config/inversions.tsv)
+- [Main configuration](/share/guerrerolab/baturne5/deer_mouse_gulf_islands/workflows/reseq/config/config.yaml)
+- [Snakefile](/share/guerrerolab/baturne5/deer_mouse_gulf_islands/workflows/reseq/Snakefile)
+
+## Download strategy and status
+
+The documented download workflow separates:
+
+- Reference download.
+- One ENA accession per Slurm array task.
+- SRA fallback for accessions lacking ENA FASTQs.
+
+The scripts are restart-safe: verified ENA files are skipped, partial `curl` transfers resume, and fallback tasks skip existing paired FASTQs.
+
+Scripts:
+
+- `data/reference/download_reference.slurm`
+- `data/reseq/download_ena_fastq_array.slurm`
+- `data/reseq/download_sra_fallback_array.slurm`
+
+Current data state:
+
+- All 166 FASTQs are present.
+- `input_check` completed successfully.
+- Raw resequencing data currently consume approximately 4.4 TB.
+- The reference directory consumes approximately 7.2 GB.
+
+No downloads need to be restarted.
+
+## Preprocessing completed
+
+All 83 libraries have completed:
+
+1. BBDuk adapter processing.
+2. Trimmomatic trimming.
+3. FastQC.
+4. BWA-MEM alignment and coordinate sorting.
+5. Picard/GATK MarkDuplicates.
+6. BAM indexing.
+7. `samtools flagstat`.
+
+There are 83 completed mark-duplicate BAMs.
+
+The four technical-replicate libraries remain available as BAMs for future concordance checks. Variant calling uses one primary library for each of the 79 biological samples rather than merging technical replicates.
+
+### Resource choices
+
+These were adjusted using pilot behavior and experience from the sedge workflow:
+
+- BBDuk: 4 CPUs.
+- Trimmomatic: 4 CPUs.
+- FastQC: 2 CPUs.
+- Alignment/sorting: 10 CPUs total:
+  - BWA-MEM uses 7 workers.
+  - `samtools sort` uses two additional workers plus its main process.
+- MarkDuplicates: 1 CPU, 48 GB RAM, up to 100 GB temporary disk.
+- BAM indexing: 2 CPUs, although only one additional I/O worker is used.
+- Flagstat: 1 CPU.
+- HaplotypeCaller: 4 native PairHMM threads.
+- CombineGVCFs and GenotypeGVCFs: 1 CPU because the selected GATK operations do not scale usefully across threads.
+
+The Slurm profile currently has:
+
+- `cores: 921`, corresponding to 90% of the normal-QOS 1,024-CPU allowance.
+- `jobs: 32`.
+- A maximum of ten concurrent MarkDuplicates jobs.
+
+Profile:
+
+`workflows/reseq/profiles/slurm/config.yaml`
+
+## Variant calling status
+
+Only `inv3.0` has been called and analyzed so far.
+
+Completed for all 79 biological mice:
+
+- 79 exact-interval gVCFs.
+- 79 gVCFs covering the additional outer flanks.
+- Joint genotyping.
+- Biallelic-SNP selection.
+- Site filtering.
+- Genotype masking.
+- VCF validation.
+
+The other five inversion targets are defined in Snakemake but have **not** been run:
+
+- `inv7.2`
+- `inv14.0`
+- `inv15.0`
+- `inv21.0`
+- `inv22.0`
+
+### Filtering
+
+The current callset retains biallelic SNPs passing:
+
+- `QD >= 5`
+- `SOR <= 3`
+- `FS <= 60`
+- `MQ >= 40`
+- `MQRankSum >= -12.5`
+- `ReadPosRankSum >= -8`
+- `ExcessHet <= 15`
+
+Individual genotypes are changed to missing when:
+
+- `DP < 8`
+- `DP > 52`
+- `GQ < 25`
+
+These thresholds come from the authors’ variant-processing recipe. However, the current workflow jointly calls all 79 primary samples and is not a complete recreation of the authors’ population-specific/private-site-rescue pipeline. It also does not yet apply their neutral demographic masks for repeats, genes, inversion regions, relatedness, and missing data. It should therefore be described as paper-informed rather than an exact recreation of their demographic-inference callset.
+
+## inv3.0 coordinates and flanks
+
+Published inversion coordinates on HU_Pman_2.1.3:
+
+- Contig: `NC_056010.1`
+- Start: `96,980,242`
+- End: `101,495,907`
+- Coordinates are 1-based.
+
+The final analysis region adds 1 Mb on both sides:
+
+- Analysis start: `95,980,242`
+- Analysis end: `102,495,907`
+
+The workflow first completed the exact interval, then 100-kb flanks, and finally called only the additional outer 900 kb on each side. Those pieces were merged into one continuous 1-Mb-flanked VCF. The exact and 100-kb products were retained.
+
+Final VCF:
+
+`analysis/reseq_snakemake/joint/inversions_flanked1mb/all_samples/inv3.0.pass.gt_masked.vcf.gz`
+
+Validation counts:
+
+- Left 1-Mb flank: 58,511 records.
+- Inversion: 210,658 records.
+- Right 1-Mb flank: 38,362 records.
+- Total analyzed variants: 307,531.
+
+## Published genotype subset
+
+The window-statistic analysis uses the 47 mice with published inversion assignments from Howell et al. Table S4, even though the joint VCF contains all 79 mice.
+
+For `inv3.0`:
+
+| Population | ST/ST | INV/ST | INV/INV | Total |
+|---|---:|---:|---:|---:|
+| Maple Ridge | 1 | 9 | 7 | 17 |
+| Pender | 2 | 2 | 6 | 10 |
+| Saturna | 2 | 10 | 8 | 20 |
+
+These genotype assignments reflect both the reference-relative structural genotype and the authors’ polarization of the reference orientation.
+
+## Windowed statistics
+
+Statistics are calculated with scikit-allel in non-overlapping 5-kb physical windows.
+
+The inversion and each flank are tiled separately so that no window crosses a published breakpoint.
+
+The 1-Mb-flanked analysis contains 1,304 windows.
+
+Calculated statistics include:
+
+- Nucleotide diversity, π.
+- Tajima’s D.
+- Mean observed SNP heterozygosity.
+- dXY.
+- Hudson FST.
+- Missingness, called-chromosome, segregating-site, and variant-site diagnostics.
+
+Important methodological details:
+
+- π and dXY use physical window length as the denominator.
+- No explicit accessibility mask is currently supplied.
+- Tajima’s D requires at least three segregating sites.
+- Observed heterozygosity is averaged across VCF variant sites; it is a diagnostic statistic and is not a replacement for dXY.
+- Hudson FST is the ratio of summed per-site numerators and denominators and is not clipped at zero.
+
+Scripts:
+
+- [Statistic calculation](/share/guerrerolab/baturne5/deer_mouse_gulf_islands/workflows/reseq/scripts/windowed_inversion_stats.py)
+- [Plotting](/share/guerrerolab/baturne5/deer_mouse_gulf_islands/workflows/reseq/scripts/plot_windowed_inversion_stats.py)
+
+## Critical heterokaryotype correction
+
+Howell et al. did not phase standard and inverted haplotypes within `INV/ST` mice. They explicitly excluded heterokaryotypes from their inversion diversity analysis to avoid phasing switch errors.
+
+Therefore the paper-aligned statistics are:
+
+- π_ST from `ST/ST` individuals.
+- π_INV from `INV/INV` individuals.
+- dXY between the `ST/ST` and `INV/INV` groups.
+
+The pipeline also calculates an exploratory `π_INV-ST` by pooling all chromosomes carried by `INV/ST` individuals. This is **not** pure cross-arrangement diversity.
+
+For example, Saturna has ten heterokaryotypes, giving ten ST and ten INV chromosomes. Among the 190 chromosome pairs:
+
+- 45 are ST–ST.
+- 45 are INV–INV.
+- 100 are ST–INV.
+
+Thus pooled `π_INV-ST` is a mixture of three pair types and must not be presented as heterokaryotype divergence or as a statistic reported by Howell et al.
+
+Current behavior:
+
+- Primary population plots show only `ST-ST` and `INV-INV` within-group curves.
+- Primary dXY/FST tracks show only `ST-ST vs INV-INV`.
+- `INV-ST` remains in the underlying TSVs and explicitly exploratory all-genotype figures.
+
+## Current empirical benchmarks
+
+Mean values across the exact published inversion:
+
+- Pender:
+  - π_ST = 0.0070246
+  - π_INV = 0.0034109
+  - dXY = 0.0134644
+
+- Saturna:
+  - π_ST = 0.0043787
+  - π_INV = 0.0031297
+  - dXY = 0.0134331
+
+Maple Ridge has only one `ST/ST` mouse. π can technically be calculated from its two chromosomes, but it is a particularly weak estimate and Tajima’s D is undefined because the implementation requires at least two diploid samples.
+
+Missing sections of Tajima’s D curves are NA windows. They arise when a genotype class lacks enough segregating sites, which is why many gaps coincide with extremely low π and observed heterozygosity. This affects `INV/INV` as well as `ST/ST`.
+
+## Final plots
+
+Final directory:
+
+[inv3.0 1-Mb-flanked results](/share/guerrerolab/baturne5/deer_mouse_gulf_islands/analysis/reseq_snakemake/popgen/inversions_flanked1mb/inv3.0)
+
+Primary population plots:
+
+- [Maple Ridge](/share/guerrerolab/baturne5/deer_mouse_gulf_islands/analysis/reseq_snakemake/popgen/inversions_flanked1mb/inv3.0/windowed.tracks.maple_ridge.png)
+- [Pender](/share/guerrerolab/baturne5/deer_mouse_gulf_islands/analysis/reseq_snakemake/popgen/inversions_flanked1mb/inv3.0/windowed.tracks.pender.png)
+- [Saturna](/share/guerrerolab/baturne5/deer_mouse_gulf_islands/analysis/reseq_snakemake/popgen/inversions_flanked1mb/inv3.0/windowed.tracks.saturna.png)
+
+Plot decisions:
+
+- Absolute x-axis: `Genomic position (Mb)`.
+- Published breakpoints shown as dotted vertical lines.
+- Raw 5-kb values connected by lines.
+- No rolling median on the population-specific final plots.
+- No visible “paper-matched” label.
+- Primary curves use only the two homozygous arrangements.
+
+Core tables:
+
+- `windowed.within_genotype.tsv`
+- `windowed.pairwise.tsv`
+- `windowed.metadata.json`
+
+Additional outputs:
+
+- `windowed.paper_matched_by_population.{png,pdf}`
+- `windowed.all_genotypes_by_population.{png,pdf}`
+- `windowed.breakpoint_zooms.{png,pdf}`
+- `windowed.distributions.{png,pdf}`
+- `windowed.tracks.{png,pdf}`
+
+The pooled overview and explicitly all-genotype figures may still include `INV-ST`; they are exploratory. The three population-specific `windowed.tracks.*` plots are the recently corrected primary figures.
+
+The tables were generated November 13, 2026. The plotting code and figures were updated December 2, 2026 without recalculating the tables.
+
+## LAiCS comparison interpretation
+
+For LAiCS:
+
+- Simulated ST–ST diversity should be compared with empirical π_ST.
+- Simulated INV–INV diversity should be compared with empirical π_INV.
+- Simulated ST–INV values should be presented as predicted divergence between the homologs of an inversion heterokaryotype:
+
+\[
+E[\text{differences per bp}] = 2\mu T_{\mathrm{ST,INV}}
+\]
+
+Suitable labels include:
+
+- “Predicted ST–INV heterozygosity”
+- “Predicted cross-arrangement diversity”
+
+Do not label it empirical `π_INV-ST`.
+
+Empirical ST/ST-versus-INV/INV dXY supplies an independent check on the predicted cross-arrangement value, although it is not a phased measurement from actual heterokaryotypes.
+
+LAiCS simulating chromosomes rather than explicitly packaged diploid individuals is not inherently a problem for π, dXY, or pairwise coalescence-time expectations. It matters that:
+
+- Haploid chromosome counts equal twice the intended diploid sample counts.
+- Resampling respects that empirical chromosomes occur in paired individuals.
+- Diploid packaging is restored for observed-heterozygosity or genotype-dosage LD comparisons.
+- The authors’ `sim_data.py` documentation calls `pop*_nsamp` the number of diploid individuals, so its actual code should be checked to confirm whether it multiplies by two or uses diploid sample sets.
+
+No integrated empirical-versus-LAiCS figure currently exists in this empirical project directory.
+
+## Demographic-model context
+
+The authors fitted their demographic model using a genome-wide, unrelated, putatively neutral dataset that excluded:
+
+- Repeats.
+- Sites within 1 kb of genes.
+- Known inversions.
+- Related individuals.
+- Sites with missing calls.
+- Low-confidence genotypes.
+- X-chromosomal and mitochondrial sites.
+
+Consequently, the current inversion-only VCF is not suitable for recreating the original demographic inference or its neutral LD validation.
+
+The Snakemake workflow contains an `empirical_ld_inv3_preview` target, but it has not been run. It would estimate inversion-associated LD, not the paper’s genome-wide neutral LD curve.
+
+## Current operational state
+
+As checked on December 9, 2026:
+
+- No deer-mouse Slurm jobs are running.
+- All preprocessing BAMs remain present.
+- Only `inv3.0` exact, 100-kb-flanked, and 1-Mb-flanked callsets are complete.
+- `analysis/reseq_snakemake` consumes approximately 5.4 TB.
+- The total raw-data plus analysis footprint is approximately 9.8 TB.
+- No material cleanup has been performed.
+
+Do not delete the BAMs if the remaining five inversions may be called; they are the expensive reusable starting point. FASTQs are publicly recoverable but should only be deleted after checksums, BAM validation, QC, manifests, environments, and workflow provenance are safely preserved.
+
+## Important reproducibility problems
+
+### 1. The project is not a Git repository
+
+Running `git status` at the project root reports that it is not a repository. Current scripts and configuration therefore have no local version history.
+
+Before substantial new changes, initialize appropriate version control or copy/freeze the current workflow, configurations, manifests, and environment specifications.
+
+### 2. Population-genetics interpreter path is stale
+
+`config.yaml` currently points to:
+
+`/usr/local/usrapps/guerrerolab/baturne5/envs/bcftools/bin/python`
+
+That path no longer exists.
+
+The December plotting refresh was run manually with:
+
+`/share/guerrerolab/baturne5/envs/ag3-dadi/bin/python3.11`
+
+That environment was sufficient for plotting, but it should not be assumed to contain everything needed to recalculate scikit-allel statistics.
+
+Before rerunning population-genetic Snakemake targets:
+
+1. Recreate the dedicated environment on scratch from `workflows/reseq/envs/popgen.yaml`.
+2. Update `popgen.python` in `config.yaml`.
+3. Confirm scikit-allel, NumPy, pandas, and matplotlib versions.
+4. Test both the calculation and plotting scripts.
+
+### 3. Email notification is not currently configured
+
+The current `run_snakemake.sh` has no `#SBATCH --mail-type` or `#SBATCH --mail-user` directives, despite earlier discussion about failure emails.
+
+### 4. Mixed Slurm defaults should be reviewed
+
+The profile defaults to `compute_partners`/`short`, while the heavier rules explicitly request `compute`/`normal`. Review this before new submissions so lightweight rules do not encounter an unexpected short-QOS limit.
+
+## Running the workflow
+
+Controller:
+
+`workflows/reseq/run_snakemake.sh`
+
+Standard form:
+
+```bash
+cd /share/guerrerolab/baturne5/deer_mouse_gulf_islands/workflows/reseq
+
+sbatch run_snakemake.sh --profile profiles/slurm TARGET
+```
+
+Useful targets:
+
+- `popgen_inv3_flanked1mb`
+- `empirical_ld_inv3_preview`
+- `joint_call_inv7_2`
+- `joint_call_inv14_0`
+- `joint_call_inv15_0`
+- `joint_call_inv21_0`
+- `joint_call_inv22_0`
+- `popgen_all`
+
+Do not submit these until the missing population-genetics interpreter path is fixed. Starting with one additional inversion at a time is safer than immediately launching `popgen_all`, especially because several published intervals are tens of megabases long.
+
+## Recommended next goals
+
+Priority order:
+
+1. Freeze the current inv3.0 workflow and results under version control.
+2. Rebuild the scikit-allel environment on scratch and correct `config.yaml`.
+3. Add Slurm failure email directives if desired.
+4. Make a clean empirical-versus-LAiCS figure:
+   - empirical π_ST;
+   - empirical π_INV;
+   - simulated ST–ST;
+   - simulated INV–INV;
+   - separately styled predicted ST–INV heterozygosity;
+   - empirical homozygote-group dXY as an independent cross-arrangement check.
+5. Ensure simulated and empirical analyses use matched:
+   - coordinates;
+   - 5-kb window definitions;
+   - haploid chromosome counts;
+   - mutation-rate scaling;
+   - missingness/accessibility assumptions;
+   - population and karyotype subsets.
+6. Add uncertainty using individual-level or block-aware resampling; do not treat every adjacent 5-kb window as independent.
+7. Compare the inversion interior, breakpoint neighborhoods, and 1-Mb flanks separately rather than averaging all three together.
+8. Audit the four technical replicates for genotype concordance.
+9. Extend the workflow to the remaining five inversions if needed.
+10. Optionally reproduce the paper’s karyotype-by-population dXY distance matrices and neighbor-joining trees corresponding to Table S5.
+11. Only after deciding whether all six inversions are needed, inventory and clean large FASTQs, temporary products, and redundant intermediates.
+
+The immediate scientific endpoint remains inversion-window statistics and LAiCS comparison—not rerunning the authors’ demographic inference.
+
+---

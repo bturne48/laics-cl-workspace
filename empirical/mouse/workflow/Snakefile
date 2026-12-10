@@ -1,0 +1,1441 @@
+from pathlib import Path
+import csv
+
+configfile: "config/config.yaml"
+
+shell.executable("/bin/bash")
+shell.prefix("set -euo pipefail; ")
+
+ROOT = Path(config["project_root"])
+RESULTS = Path(config["results_dir"])
+REF = config["reference_source"]
+REF_DICT = str(Path(REF).with_suffix(".dict"))
+ADAPTERS = "config/adapters.fa"
+
+localrules: all, metadata_check, input_check, pilot, align_all, gvcf_all, joint_call_pilot, joint_call_inv7_2, joint_call_inv14_0, joint_call_inv15_0, joint_call_inv21_0, joint_call_inv22_0, joint_call_all, popgen_inv3, popgen_inv3_flanked1mb, empirical_ld_inv3_preview, popgen_all
+
+
+def read_tsv(path):
+    with open(path, newline="") as handle:
+        return list(csv.DictReader(handle, delimiter="\t"))
+
+
+RUN_ROWS = read_tsv(config["run_manifest"])
+CONTIG_ROWS = read_tsv(config["contig_manifest"])
+BIO_ROWS = read_tsv(config["biological_sample_manifest"])
+INV_ROWS = read_tsv(config["inversion_manifest"])
+SAMPLES = [row["analysis_id"] for row in RUN_ROWS]
+BIO_SAMPLES = [row["biological_sample_id"] for row in BIO_ROWS]
+CONTIGS = [row["refseq_accession"] for row in CONTIG_ROWS]
+INVERSIONS = [row["inversion"] for row in INV_ROWS]
+PILOT = config["pilot_samples"]
+POPS = config["calling"]["populations"]
+POPGEN = config["popgen"]
+LD = config["ld"]
+BY_SAMPLE = {row["analysis_id"]: row for row in RUN_ROWS}
+BY_BIO_SAMPLE = {row["biological_sample_id"]: row for row in BIO_ROWS}
+BY_INVERSION = {row["inversion"]: row for row in INV_ROWS}
+BY_CONTIG = {row["refseq_accession"]: row for row in CONTIG_ROWS}
+SAMPLES_BY_POP = {
+    pop: [row["biological_sample_id"] for row in BIO_ROWS if row["population"] == pop]
+    for pop in POPS
+}
+
+
+def raw_read(wildcards, mate):
+    return BY_SAMPLE[wildcards.sample][f"r{mate}"]
+
+
+def biological_bam(wildcards):
+    primary = BY_BIO_SAMPLE[wildcards.biosample]["primary_analysis_id"]
+    return str(RESULTS / "bam" / f"{primary}.markdup.bam")
+
+
+def biological_bai(wildcards):
+    return biological_bam(wildcards) + ".bai"
+
+
+def all_gvcfs(wildcards):
+    return [
+        str(
+            RESULTS
+            / "gvcf"
+            / "inversions"
+            / biosample
+            / f"{wildcards.inversion}.g.vcf.gz"
+        )
+        for biosample in BIO_SAMPLES
+    ]
+
+
+def inversion_interval(wildcards):
+    row = BY_INVERSION[wildcards.inversion]
+    return f"{row['contig']}:{row['start_1based']}-{row['end_1based']}"
+
+
+def inversion_flank_regions(wildcards):
+    row = BY_INVERSION[wildcards.inversion]
+    contig = row["contig"]
+    contig_length = int(BY_CONTIG[contig]["length"])
+    start = int(row["start_1based"])
+    end = int(row["end_1based"])
+    flank = int(POPGEN["flank_bp"])
+    left_start = max(1, start - flank)
+    left_end = start - 1
+    right_start = end + 1
+    right_end = min(contig_length, end + flank)
+    if left_start > left_end or right_start > right_end:
+        raise ValueError(f"empty flank interval for {wildcards.inversion}")
+    return (
+        f"{contig}:{left_start}-{left_end}",
+        f"{contig}:{right_start}-{right_end}",
+    )
+
+
+def inversion_flank_arguments(wildcards):
+    return " ".join(f"-L {region}" for region in inversion_flank_regions(wildcards))
+
+
+def inversion_outer_flank_regions(wildcards):
+    """Regions between the completed 100-kb flanks and requested 1-Mb flanks."""
+    row = BY_INVERSION[wildcards.inversion]
+    contig = row["contig"]
+    contig_length = int(BY_CONTIG[contig]["length"])
+    start = int(row["start_1based"])
+    end = int(row["end_1based"])
+    flank = int(POPGEN["flank_bp"])
+    completed = int(POPGEN["completed_flank_bp"])
+    if completed < 0 or flank <= completed:
+        raise ValueError("flank_bp must exceed completed_flank_bp")
+    left_start = max(1, start - flank)
+    left_end = start - completed - 1
+    right_start = end + completed + 1
+    right_end = min(contig_length, end + flank)
+    if left_start > left_end or right_start > right_end:
+        raise ValueError(f"empty outer flank interval for {wildcards.inversion}")
+    return (
+        f"{contig}:{left_start}-{left_end}",
+        f"{contig}:{right_start}-{right_end}",
+    )
+
+
+def inversion_outer_flank_arguments(wildcards):
+    return " ".join(f"-L {region}" for region in inversion_outer_flank_regions(wildcards))
+
+
+def inversion_outer_left_flank(wildcards):
+    return inversion_outer_flank_regions(wildcards)[0]
+
+
+def inversion_outer_right_flank(wildcards):
+    return inversion_outer_flank_regions(wildcards)[1]
+
+
+def inversion_completed_flank_regions(wildcards):
+    row = BY_INVERSION[wildcards.inversion]
+    contig = row["contig"]
+    start = int(row["start_1based"])
+    end = int(row["end_1based"])
+    completed = int(POPGEN["completed_flank_bp"])
+    return (
+        f"{contig}:{start - completed}-{start - 1}",
+        f"{contig}:{end + 1}-{end + completed}",
+    )
+
+
+def inversion_completed_left_flank(wildcards):
+    return inversion_completed_flank_regions(wildcards)[0]
+
+
+def inversion_completed_right_flank(wildcards):
+    return inversion_completed_flank_regions(wildcards)[1]
+
+
+def inversion_left_flank(wildcards):
+    return inversion_flank_regions(wildcards)[0]
+
+
+def inversion_right_flank(wildcards):
+    return inversion_flank_regions(wildcards)[1]
+
+
+def all_flank_gvcfs(wildcards):
+    return [
+        str(
+            RESULTS
+            / "gvcf"
+            / "inversion_outer_flanks1mb"
+            / biosample
+            / f"{wildcards.inversion}.flanks.g.vcf.gz"
+        )
+        for biosample in BIO_SAMPLES
+    ]
+
+
+rule all:
+    input:
+        RESULTS / "checks" / "metadata.ok"
+
+
+rule metadata_check:
+    input:
+        runs=config["run_manifest"],
+        samples=config["sample_manifest"],
+        biological=config["biological_sample_manifest"],
+        contigs=config["contig_manifest"],
+        inversions=config["inversion_manifest"],
+    output:
+        RESULTS / "checks" / "metadata.ok"
+    threads: 1
+    shell:
+        """
+        python scripts/validate_metadata.py \
+          --runs {input.runs} --samples {input.samples} \
+          --biological-samples {input.biological} --contigs {input.contigs} \
+          --inversions {input.inversions} --output {output}
+        """
+
+
+rule input_check:
+    input:
+        metadata=RESULTS / "checks" / "metadata.ok",
+        reference=REF,
+        fastqs=[row[mate] for row in RUN_ROWS for mate in ("r1", "r2")],
+    output:
+        RESULTS / "checks" / "inputs.ok"
+    threads: 1
+    shell:
+        """
+        python scripts/validate_inputs.py \
+          --runs {config[run_manifest]} --reference {input.reference} \
+          --output {output}
+        """
+
+
+rule bwa_index:
+    input:
+        REF
+    output:
+        multiext(REF, ".amb", ".ann", ".bwt", ".pac", ".sa")
+    # BWA 0.7.17 indexing is single-threaded; extra CPUs would sit idle.
+    threads: 1
+    resources:
+        mem_mb=4000,
+        runtime=60,
+        slurm_partition="compute_partners",
+        slurm_account="guerrerolab_cpu"
+    conda:
+        "envs/reseq.yaml"
+    benchmark:
+        RESULTS / "benchmarks" / "bwa_index.tsv"
+    shell:
+        "bwa index {input}"
+
+
+rule faidx:
+    input:
+        REF
+    output:
+        REF + ".fai"
+    threads: 1
+    conda:
+        "envs/reseq.yaml"
+    shell:
+        "samtools faidx {input}"
+
+
+rule sequence_dictionary:
+    input:
+        REF
+    output:
+        REF_DICT
+    threads: 1
+    resources:
+        mem_mb=8000,
+        runtime=120
+    conda:
+        "envs/reseq.yaml"
+    shell:
+        'gatk --java-options "-Xmx6g" CreateSequenceDictionary -R {input} -O {output}'
+
+
+rule bbduk:
+    input:
+        r1=lambda wc: raw_read(wc, 1),
+        r2=lambda wc: raw_read(wc, 2),
+        adapters=ADAPTERS,
+    output:
+        r1=temp(RESULTS / "trimmed" / "bbduk" / "{sample}_1.fastq.gz"),
+        r2=temp(RESULTS / "trimmed" / "bbduk" / "{sample}_2.fastq.gz"),
+    log:
+        RESULTS / "logs" / "bbduk" / "{sample}.log"
+    # BBDuk scales usefully across a few workers, but FASTQ decompression and
+    # output compression limit returns beyond this for a single read pair.
+    threads: 4
+    resources:
+        mem_mb=4000,
+        runtime=720,
+        slurm_partition="compute",
+        qos="normal",
+        slurm_account="guerrerolab_cpu"
+    conda:
+        "envs/reseq.yaml"
+    benchmark:
+        RESULTS / "benchmarks" / "bbduk" / "{sample}.tsv"
+    shell:
+        """
+        bbduk.sh -Xmx3g threads={threads} in1={input.r1} in2={input.r2} \
+          out1={output.r1} out2={output.r2} ref={input.adapters} \
+          ktrim=r k=23 mink=11 hdist=1 tpe tbo 2> {log}
+        """
+
+
+rule trimmomatic:
+    input:
+        r1=RESULTS / "trimmed" / "bbduk" / "{sample}_1.fastq.gz",
+        r2=RESULTS / "trimmed" / "bbduk" / "{sample}_2.fastq.gz",
+    output:
+        r1=RESULTS / "trimmed" / "{sample}_1P.fastq.gz",
+        u1=temp(RESULTS / "trimmed" / "unpaired" / "{sample}_1U.fastq.gz"),
+        r2=RESULTS / "trimmed" / "{sample}_2P.fastq.gz",
+        u2=temp(RESULTS / "trimmed" / "unpaired" / "{sample}_2U.fastq.gz"),
+    log:
+        RESULTS / "logs" / "trimmomatic" / "{sample}.log"
+    # Four workers are a conservative balance for paired gzip input/output;
+    # benchmark the pilot before spending more CPUs on diminishing returns.
+    threads: 4
+    resources:
+        mem_mb=12000,
+        runtime=720,
+        slurm_partition="compute",
+        qos="normal",
+        slurm_account="guerrerolab_cpu"
+    conda:
+        "envs/reseq.yaml"
+    benchmark:
+        RESULTS / "benchmarks" / "trimmomatic" / "{sample}.tsv"
+    params:
+        window=config["trimming"]["sliding_window"],
+        minlen=config["trimming"]["min_length"],
+    shell:
+        """
+        trimmomatic PE -threads {threads} {input.r1} {input.r2} \
+          {output.r1} {output.u1} {output.r2} {output.u2} \
+          SLIDINGWINDOW:{params.window} MINLEN:{params.minlen} 2> {log}
+        """
+
+
+rule fastqc:
+    input:
+        r1=RESULTS / "trimmed" / "{sample}_1P.fastq.gz",
+        r2=RESULTS / "trimmed" / "{sample}_2P.fastq.gz",
+    output:
+        html1=RESULTS / "qc" / "fastqc" / "{sample}_1P_fastqc.html",
+        zip1=RESULTS / "qc" / "fastqc" / "{sample}_1P_fastqc.zip",
+        html2=RESULTS / "qc" / "fastqc" / "{sample}_2P_fastqc.html",
+        zip2=RESULTS / "qc" / "fastqc" / "{sample}_2P_fastqc.zip",
+    # FastQC parallelizes across input files; this rule has exactly two.
+    threads: 2
+    resources:
+        mem_mb=4000,
+        runtime=360,
+        slurm_partition="compute",
+        qos="normal",
+        slurm_account="guerrerolab_cpu"
+    conda:
+        "envs/reseq.yaml"
+    benchmark:
+        RESULTS / "benchmarks" / "fastqc" / "{sample}.tsv"
+    params:
+        outdir=RESULTS / "qc" / "fastqc"
+    shell:
+        "fastqc --threads {threads} --outdir {params.outdir} {input.r1} {input.r2}"
+
+
+rule align_sort:
+    input:
+        r1=RESULTS / "trimmed" / "{sample}_1P.fastq.gz",
+        r2=RESULTS / "trimmed" / "{sample}_2P.fastq.gz",
+        ref=REF,
+        bwa=multiext(REF, ".amb", ".ann", ".bwt", ".pac", ".sa"),
+    output:
+        bam=temp(RESULTS / "bam" / "intermediate" / "{sample}.sorted.bam"),
+    log:
+        RESULTS / "logs" / "alignment" / "{sample}.log"
+    # BWA and sort run concurrently. BWA uses seven workers; samtools sort uses
+    # one main thread plus two additional workers, for ten processes at peak.
+    threads: 10
+    resources:
+        mem_mb=20000,
+        runtime=1440,
+        disk_mb=100000,
+        slurm_partition="compute",
+        qos="normal",
+        slurm_account="guerrerolab_cpu"
+    conda:
+        "envs/reseq.yaml"
+    benchmark:
+        RESULTS / "benchmarks" / "alignment" / "{sample}.tsv"
+    params:
+        run=lambda wc: BY_SAMPLE[wc.sample]["run"],
+        bwa_threads=7,
+        sort_threads=2,
+    shell:
+        r"""
+        bwa mem -t {params.bwa_threads} \
+          -R '@RG\tID:{params.run}\tPL:ILLUMINA\tPU:{params.run}\tLB:{wildcards.sample}\tSM:{wildcards.sample}' \
+          {input.ref} {input.r1} {input.r2} 2> {log} \
+          | samtools sort -@ {params.sort_threads} -m 4G -o {output.bam} - 2>> {log}
+        samtools quickcheck -v {output.bam}
+        """
+
+
+rule markduplicates:
+    input:
+        bam=RESULTS / "bam" / "intermediate" / "{sample}.sorted.bam",
+    output:
+        bam=RESULTS / "bam" / "{sample}.markdup.bam",
+        metrics=RESULTS / "bam" / "{sample}.markdup.metrics.txt",
+    log:
+        RESULTS / "logs" / "markduplicates" / "{sample}.log"
+    # GATK/Picard MarkDuplicates is effectively single-threaded.
+    threads: 1
+    resources:
+        mem_mb=48000,
+        runtime=1440,
+        disk_mb=100000,
+        # Global profile budget limits shared-scratch pressure to ten
+        # simultaneous MarkDuplicates jobs (about 1 TB provisioned total).
+        markdup_slots=1,
+        slurm_partition="compute",
+        qos="normal",
+        slurm_account="guerrerolab_cpu"
+    conda:
+        "envs/reseq.yaml"
+    benchmark:
+        RESULTS / "benchmarks" / "markduplicates" / "{sample}.tsv"
+    shell:
+        r"""
+        markdup_tmp=$(mktemp -d "{resources.tmpdir}/deer_mouse_markdup.{wildcards.sample}.XXXXXX")
+        trap 'rm -rf "$markdup_tmp"' EXIT
+
+        gatk --java-options "-Xmx40g -Djava.io.tmpdir=$markdup_tmp" MarkDuplicates \
+          -I {input.bam} -O {output.bam} -M {output.metrics} \
+          --TMP_DIR "$markdup_tmp" \
+          --VALIDATION_STRINGENCY SILENT 2> {log}
+        samtools quickcheck -v {output.bam}
+        """
+
+
+rule index_markdup_bam:
+    input:
+        bam=RESULTS / "bam" / "{sample}.markdup.bam",
+    output:
+        bai=RESULTS / "bam" / "{sample}.markdup.bam.bai",
+    # Indexing is mostly serial; allow one extra BAM decompression worker and
+    # use the pilot benchmark to decide whether even that is worthwhile.
+    threads: 2
+    resources:
+        mem_mb=4000,
+        runtime=120,
+        disk_mb=5000,
+    conda:
+        "envs/reseq.yaml"
+    benchmark:
+        RESULTS / "benchmarks" / "bam_index" / "{sample}.tsv"
+    params:
+        io_threads=1,
+    shell:
+        "samtools index -@ {params.io_threads} {input.bam} {output.bai}"
+
+
+rule flagstat:
+    input:
+        bam=RESULTS / "bam" / "{sample}.markdup.bam",
+        bai=RESULTS / "bam" / "{sample}.markdup.bam.bai",
+    output:
+        RESULTS / "qc" / "alignment" / "{sample}.flagstat.txt"
+    # Sedge benchmarks showed ~1 core of actual CPU use despite a 4-CPU
+    # allocation; flagstat's counting phase is serial.
+    threads: 1
+    resources:
+        mem_mb=4000,
+        runtime=120,
+        disk_mb=5000,
+    conda:
+        "envs/reseq.yaml"
+    benchmark:
+        RESULTS / "benchmarks" / "flagstat" / "{sample}.tsv"
+    shell:
+        "samtools flagstat {input.bam} > {output}"
+
+
+rule haplotypecaller:
+    input:
+        bam=biological_bam,
+        bai=biological_bai,
+        ref=REF,
+        fai=REF + ".fai",
+        dictionary=REF_DICT,
+    output:
+        vcf=RESULTS / "gvcf" / "inversions" / "{biosample}" / "{inversion}.g.vcf.gz",
+        tbi=RESULTS / "gvcf" / "inversions" / "{biosample}" / "{inversion}.g.vcf.gz.tbi",
+    log:
+        RESULTS / "logs" / "haplotypecaller" / "{biosample}.{inversion}.log"
+    threads: 4
+    resources:
+        mem_mb=16000,
+        runtime=1440,
+        disk_mb=50000,
+        slurm_partition="compute",
+        qos="normal",
+        slurm_account="guerrerolab_cpu"
+    conda:
+        "envs/reseq.yaml"
+    benchmark:
+        RESULTS / "benchmarks" / "haplotypecaller" / "{biosample}.{inversion}.tsv"
+    params:
+        interval=inversion_interval,
+    shell:
+        r"""
+        gatk_tmp=$(mktemp -d "{resources.tmpdir}/deer_mouse_hc.{wildcards.biosample}.{wildcards.inversion}.XXXXXX")
+        trap 'rm -rf "$gatk_tmp"' EXIT
+
+        gatk --java-options "-Xmx12g -Djava.io.tmpdir=$gatk_tmp" HaplotypeCaller \
+          --tmp-dir "$gatk_tmp" \
+          -R {input.ref} -I {input.bam} -L {params.interval} --interval-padding 100 \
+          -ERC GVCF --native-pair-hmm-threads {threads} -O {output.vcf} \
+          2> {log}
+        """
+
+
+rule combine_gvcfs:
+    input:
+        gvcfs=all_gvcfs,
+        ref=REF,
+        fai=REF + ".fai",
+        dictionary=REF_DICT,
+    output:
+        vcf=RESULTS / "joint" / "inversions" / "all_samples" / "{inversion}.combined.g.vcf.gz",
+        tbi=RESULTS / "joint" / "inversions" / "all_samples" / "{inversion}.combined.g.vcf.gz.tbi",
+    log:
+        RESULTS / "logs" / "combine_gvcfs" / "all_samples.{inversion}.log"
+    # CombineGVCFs has no useful CPU-thread control in this GATK version.
+    threads: 1
+    resources:
+        mem_mb=48000,
+        runtime=1440,
+        disk_mb=100000,
+        slurm_partition="compute",
+        qos="normal",
+        slurm_account="guerrerolab_cpu"
+    conda:
+        "envs/reseq.yaml"
+    benchmark:
+        RESULTS / "benchmarks" / "combine_gvcfs" / "all_samples.{inversion}.tsv"
+    params:
+        variants=lambda wc, input: " ".join(f"-V {path}" for path in input.gvcfs),
+        interval=inversion_interval,
+    shell:
+        r"""
+        gatk_tmp=$(mktemp -d "{resources.tmpdir}/deer_mouse_combine.{wildcards.inversion}.XXXXXX")
+        trap 'rm -rf "$gatk_tmp"' EXIT
+
+        gatk --java-options "-Xmx40g -Djava.io.tmpdir=$gatk_tmp" CombineGVCFs \
+          --tmp-dir "$gatk_tmp" \
+          -R {input.ref} {params.variants} -L {params.interval} -O {output.vcf} \
+          2> {log}
+        """
+
+
+rule genotype_gvcfs:
+    input:
+        vcf=RESULTS / "joint" / "inversions" / "all_samples" / "{inversion}.combined.g.vcf.gz",
+        tbi=RESULTS / "joint" / "inversions" / "all_samples" / "{inversion}.combined.g.vcf.gz.tbi",
+        ref=REF,
+        fai=REF + ".fai",
+        dictionary=REF_DICT,
+    output:
+        vcf=RESULTS / "joint" / "inversions" / "all_samples" / "{inversion}.raw.all_sites.vcf.gz",
+        tbi=RESULTS / "joint" / "inversions" / "all_samples" / "{inversion}.raw.all_sites.vcf.gz.tbi",
+    log:
+        RESULTS / "logs" / "genotype_gvcfs" / "all_samples.{inversion}.log"
+    threads: 1
+    resources:
+        mem_mb=32000,
+        runtime=1440,
+        disk_mb=100000,
+        slurm_partition="compute",
+        qos="normal",
+        slurm_account="guerrerolab_cpu"
+    conda:
+        "envs/reseq.yaml"
+    benchmark:
+        RESULTS / "benchmarks" / "genotype_gvcfs" / "all_samples.{inversion}.tsv"
+    params:
+        interval=inversion_interval,
+    shell:
+        r"""
+        gatk_tmp=$(mktemp -d "{resources.tmpdir}/deer_mouse_genotype.{wildcards.inversion}.XXXXXX")
+        trap 'rm -rf "$gatk_tmp"' EXIT
+
+        gatk --java-options "-Xmx28g -Djava.io.tmpdir=$gatk_tmp" GenotypeGVCFs \
+          --tmp-dir "$gatk_tmp" \
+          -R {input.ref} -V {input.vcf} -L {params.interval} \
+          --include-non-variant-sites true -O {output.vcf} \
+          2> {log}
+        """
+
+
+rule select_biallelic_snps:
+    input:
+        vcf=RESULTS / "joint" / "inversions" / "all_samples" / "{inversion}.raw.all_sites.vcf.gz",
+        tbi=RESULTS / "joint" / "inversions" / "all_samples" / "{inversion}.raw.all_sites.vcf.gz.tbi",
+    output:
+        vcf=temp(RESULTS / "joint" / "inversions" / "all_samples" / "{inversion}.biallelic_snps.vcf.gz"),
+        tbi=temp(RESULTS / "joint" / "inversions" / "all_samples" / "{inversion}.biallelic_snps.vcf.gz.tbi"),
+    threads: 1
+    resources:
+        mem_mb=12000,
+        runtime=720,
+        slurm_partition="compute",
+        qos="normal",
+        slurm_account="guerrerolab_cpu"
+    conda:
+        "envs/reseq.yaml"
+    shell:
+        """
+        gatk --java-options "-Xmx8g" SelectVariants -V {input.vcf} \
+          --restrict-alleles-to BIALLELIC --select-type-to-include SNP \
+          -O {output.vcf}
+        """
+
+
+rule filter_sites:
+    input:
+        vcf=RESULTS / "joint" / "inversions" / "all_samples" / "{inversion}.biallelic_snps.vcf.gz",
+        tbi=RESULTS / "joint" / "inversions" / "all_samples" / "{inversion}.biallelic_snps.vcf.gz.tbi",
+    output:
+        vcf=temp(RESULTS / "joint" / "inversions" / "all_samples" / "{inversion}.site_marked.vcf.gz"),
+        tbi=temp(RESULTS / "joint" / "inversions" / "all_samples" / "{inversion}.site_marked.vcf.gz.tbi"),
+    threads: 1
+    resources:
+        mem_mb=12000,
+        runtime=720,
+        slurm_partition="compute",
+        qos="normal",
+        slurm_account="guerrerolab_cpu"
+    conda:
+        "envs/reseq.yaml"
+    params:
+        excess_het_max=config["calling"]["site_filters"]["excess_het_max"],
+    shell:
+        """
+        gatk --java-options "-Xmx8g" VariantFiltration -V {input.vcf} \
+          --filter-expression 'QD < 5.0' --filter-name QD5 \
+          --filter-expression 'SOR > 3.0' --filter-name SOR3 \
+          --filter-expression 'FS > 60.0' --filter-name FS60 \
+          --filter-expression 'MQ < 40.0' --filter-name MQ40 \
+          --filter-expression 'MQRankSum < -12.5' --filter-name MQRankSum-12.5 \
+          --filter-expression 'ReadPosRankSum < -8.0' --filter-name ReadPosRankSum-8 \
+          --filter-expression 'ExcessHet > {params.excess_het_max}' --filter-name ExcessHet15 \
+          -O {output.vcf}
+        """
+
+
+rule select_passing_snps:
+    input:
+        vcf=RESULTS / "joint" / "inversions" / "all_samples" / "{inversion}.site_marked.vcf.gz",
+        tbi=RESULTS / "joint" / "inversions" / "all_samples" / "{inversion}.site_marked.vcf.gz.tbi",
+    output:
+        vcf=RESULTS / "joint" / "inversions" / "all_samples" / "{inversion}.pass.biallelic_snps.vcf.gz",
+        tbi=RESULTS / "joint" / "inversions" / "all_samples" / "{inversion}.pass.biallelic_snps.vcf.gz.tbi",
+    threads: 1
+    resources:
+        mem_mb=12000,
+        runtime=720,
+        slurm_partition="compute",
+        qos="normal",
+        slurm_account="guerrerolab_cpu"
+    conda:
+        "envs/reseq.yaml"
+    shell:
+        """
+        gatk --java-options "-Xmx8g" SelectVariants -V {input.vcf} \
+          --restrict-alleles-to BIALLELIC --select-type-to-include SNP \
+          --exclude-filtered true -O {output.vcf}
+        """
+
+
+rule mask_low_confidence_genotypes:
+    input:
+        vcf=RESULTS / "joint" / "inversions" / "all_samples" / "{inversion}.pass.biallelic_snps.vcf.gz",
+        tbi=RESULTS / "joint" / "inversions" / "all_samples" / "{inversion}.pass.biallelic_snps.vcf.gz.tbi",
+    output:
+        vcf=RESULTS / "joint" / "inversions" / "all_samples" / "{inversion}.pass.gt_masked.vcf.gz",
+        tbi=RESULTS / "joint" / "inversions" / "all_samples" / "{inversion}.pass.gt_masked.vcf.gz.tbi",
+    threads: 1
+    resources:
+        mem_mb=12000,
+        runtime=720,
+        slurm_partition="compute",
+        qos="normal",
+        slurm_account="guerrerolab_cpu"
+    conda:
+        "envs/reseq.yaml"
+    params:
+        dp_min=config["calling"]["genotype_filters"]["dp_min"],
+        dp_max=config["calling"]["genotype_filters"]["dp_max"],
+        gq_min=config["calling"]["genotype_filters"]["gq_min"],
+    shell:
+        """
+        gatk --java-options "-Xmx8g" VariantFiltration -V {input.vcf} \
+          --genotype-filter-expression 'DP < {params.dp_min} || DP > {params.dp_max} || GQ < {params.gq_min}' \
+          --genotype-filter-name LOW_CONFIDENCE -O {output.vcf}.marked.vcf.gz
+        gatk --java-options "-Xmx8g" SelectVariants -V {output.vcf}.marked.vcf.gz \
+          --set-filtered-gt-to-nocall true --exclude-non-variants true -O {output.vcf}
+        rm {output.vcf}.marked.vcf.gz {output.vcf}.marked.vcf.gz.tbi
+        """
+
+
+rule haplotypecaller_outer_flanks1mb:
+    input:
+        bam=biological_bam,
+        bai=biological_bai,
+        ref=REF,
+        fai=REF + ".fai",
+        dictionary=REF_DICT,
+    output:
+        vcf=RESULTS / "gvcf" / "inversion_outer_flanks1mb" / "{biosample}" / "{inversion}.flanks.g.vcf.gz",
+        tbi=RESULTS / "gvcf" / "inversion_outer_flanks1mb" / "{biosample}" / "{inversion}.flanks.g.vcf.gz.tbi",
+    log:
+        RESULTS / "logs" / "haplotypecaller_outer_flanks1mb" / "{biosample}.{inversion}.log"
+    benchmark:
+        RESULTS / "benchmarks" / "haplotypecaller_outer_flanks1mb" / "{biosample}.{inversion}.tsv"
+    threads: 4
+    resources:
+        mem_mb=12000,
+        runtime=360,
+        disk_mb=20000,
+        slurm_partition="compute",
+        qos="normal",
+        slurm_account="guerrerolab_cpu"
+    conda:
+        "envs/reseq.yaml"
+    params:
+        intervals=inversion_outer_flank_arguments,
+    shell:
+        r"""
+        gatk_tmp=$(mktemp -d "{resources.tmpdir}/deer_mouse_hc_flanks.{wildcards.biosample}.{wildcards.inversion}.XXXXXX")
+        trap 'rm -rf "$gatk_tmp"' EXIT
+
+        gatk --java-options "-Xmx9g -Djava.io.tmpdir=$gatk_tmp" HaplotypeCaller \
+          --tmp-dir "$gatk_tmp" \
+          -R {input.ref} -I {input.bam} {params.intervals} --interval-padding 100 \
+          -ERC GVCF --native-pair-hmm-threads {threads} -O {output.vcf} \
+          2> {log}
+        """
+
+
+rule combine_gvcfs_outer_flanks1mb:
+    input:
+        gvcfs=all_flank_gvcfs,
+        ref=REF,
+        fai=REF + ".fai",
+        dictionary=REF_DICT,
+    output:
+        vcf=RESULTS / "joint" / "inversion_outer_flanks1mb" / "all_samples" / "{inversion}.flanks.combined.g.vcf.gz",
+        tbi=RESULTS / "joint" / "inversion_outer_flanks1mb" / "all_samples" / "{inversion}.flanks.combined.g.vcf.gz.tbi",
+    log:
+        RESULTS / "logs" / "combine_gvcfs_outer_flanks1mb" / "all_samples.{inversion}.log"
+    benchmark:
+        RESULTS / "benchmarks" / "combine_gvcfs_outer_flanks1mb" / "all_samples.{inversion}.tsv"
+    threads: 1
+    resources:
+        mem_mb=24000,
+        runtime=360,
+        disk_mb=30000,
+        slurm_partition="compute",
+        qos="normal",
+        slurm_account="guerrerolab_cpu"
+    conda:
+        "envs/reseq.yaml"
+    params:
+        variants=lambda wc, input: " ".join(f"-V {path}" for path in input.gvcfs),
+        intervals=inversion_outer_flank_arguments,
+    shell:
+        r"""
+        gatk_tmp=$(mktemp -d "{resources.tmpdir}/deer_mouse_combine_flanks.{wildcards.inversion}.XXXXXX")
+        trap 'rm -rf "$gatk_tmp"' EXIT
+
+        gatk --java-options "-Xmx20g -Djava.io.tmpdir=$gatk_tmp" CombineGVCFs \
+          --tmp-dir "$gatk_tmp" \
+          -R {input.ref} {params.variants} {params.intervals} -O {output.vcf} \
+          2> {log}
+        """
+
+
+rule genotype_gvcfs_outer_flanks1mb:
+    input:
+        vcf=RESULTS / "joint" / "inversion_outer_flanks1mb" / "all_samples" / "{inversion}.flanks.combined.g.vcf.gz",
+        tbi=RESULTS / "joint" / "inversion_outer_flanks1mb" / "all_samples" / "{inversion}.flanks.combined.g.vcf.gz.tbi",
+        ref=REF,
+        fai=REF + ".fai",
+        dictionary=REF_DICT,
+    output:
+        vcf=RESULTS / "joint" / "inversion_outer_flanks1mb" / "all_samples" / "{inversion}.flanks.raw.all_sites.vcf.gz",
+        tbi=RESULTS / "joint" / "inversion_outer_flanks1mb" / "all_samples" / "{inversion}.flanks.raw.all_sites.vcf.gz.tbi",
+    log:
+        RESULTS / "logs" / "genotype_gvcfs_outer_flanks1mb" / "all_samples.{inversion}.log"
+    benchmark:
+        RESULTS / "benchmarks" / "genotype_gvcfs_outer_flanks1mb" / "all_samples.{inversion}.tsv"
+    threads: 1
+    resources:
+        mem_mb=16000,
+        runtime=360,
+        disk_mb=30000,
+        slurm_partition="compute",
+        qos="normal",
+        slurm_account="guerrerolab_cpu"
+    conda:
+        "envs/reseq.yaml"
+    params:
+        intervals=inversion_outer_flank_arguments,
+    shell:
+        r"""
+        gatk_tmp=$(mktemp -d "{resources.tmpdir}/deer_mouse_genotype_flanks.{wildcards.inversion}.XXXXXX")
+        trap 'rm -rf "$gatk_tmp"' EXIT
+
+        gatk --java-options "-Xmx12g -Djava.io.tmpdir=$gatk_tmp" GenotypeGVCFs \
+          --tmp-dir "$gatk_tmp" \
+          -R {input.ref} -V {input.vcf} {params.intervals} \
+          --include-non-variant-sites true -O {output.vcf} \
+          2> {log}
+        """
+
+
+rule select_biallelic_snps_outer_flanks1mb:
+    input:
+        vcf=RESULTS / "joint" / "inversion_outer_flanks1mb" / "all_samples" / "{inversion}.flanks.raw.all_sites.vcf.gz",
+        tbi=RESULTS / "joint" / "inversion_outer_flanks1mb" / "all_samples" / "{inversion}.flanks.raw.all_sites.vcf.gz.tbi",
+    output:
+        vcf=temp(RESULTS / "joint" / "inversion_outer_flanks1mb" / "all_samples" / "{inversion}.flanks.biallelic_snps.vcf.gz"),
+        tbi=temp(RESULTS / "joint" / "inversion_outer_flanks1mb" / "all_samples" / "{inversion}.flanks.biallelic_snps.vcf.gz.tbi"),
+    threads: 1
+    resources:
+        mem_mb=8000,
+        runtime=120,
+        disk_mb=10000,
+    conda:
+        "envs/reseq.yaml"
+    shell:
+        """
+        gatk --java-options "-Xmx6g" SelectVariants -V {input.vcf} \
+          --restrict-alleles-to BIALLELIC --select-type-to-include SNP \
+          -O {output.vcf}
+        """
+
+
+rule filter_sites_outer_flanks1mb:
+    input:
+        vcf=RESULTS / "joint" / "inversion_outer_flanks1mb" / "all_samples" / "{inversion}.flanks.biallelic_snps.vcf.gz",
+        tbi=RESULTS / "joint" / "inversion_outer_flanks1mb" / "all_samples" / "{inversion}.flanks.biallelic_snps.vcf.gz.tbi",
+    output:
+        vcf=temp(RESULTS / "joint" / "inversion_outer_flanks1mb" / "all_samples" / "{inversion}.flanks.site_marked.vcf.gz"),
+        tbi=temp(RESULTS / "joint" / "inversion_outer_flanks1mb" / "all_samples" / "{inversion}.flanks.site_marked.vcf.gz.tbi"),
+    threads: 1
+    resources:
+        mem_mb=8000,
+        runtime=120,
+        disk_mb=10000,
+    conda:
+        "envs/reseq.yaml"
+    params:
+        excess_het_max=config["calling"]["site_filters"]["excess_het_max"],
+    shell:
+        """
+        gatk --java-options "-Xmx6g" VariantFiltration -V {input.vcf} \
+          --filter-expression 'QD < 5.0' --filter-name QD5 \
+          --filter-expression 'SOR > 3.0' --filter-name SOR3 \
+          --filter-expression 'FS > 60.0' --filter-name FS60 \
+          --filter-expression 'MQ < 40.0' --filter-name MQ40 \
+          --filter-expression 'MQRankSum < -12.5' --filter-name MQRankSum-12.5 \
+          --filter-expression 'ReadPosRankSum < -8.0' --filter-name ReadPosRankSum-8 \
+          --filter-expression 'ExcessHet > {params.excess_het_max}' --filter-name ExcessHet15 \
+          -O {output.vcf}
+        """
+
+
+rule select_passing_snps_outer_flanks1mb:
+    input:
+        vcf=RESULTS / "joint" / "inversion_outer_flanks1mb" / "all_samples" / "{inversion}.flanks.site_marked.vcf.gz",
+        tbi=RESULTS / "joint" / "inversion_outer_flanks1mb" / "all_samples" / "{inversion}.flanks.site_marked.vcf.gz.tbi",
+    output:
+        vcf=RESULTS / "joint" / "inversion_outer_flanks1mb" / "all_samples" / "{inversion}.flanks.pass.biallelic_snps.vcf.gz",
+        tbi=RESULTS / "joint" / "inversion_outer_flanks1mb" / "all_samples" / "{inversion}.flanks.pass.biallelic_snps.vcf.gz.tbi",
+    threads: 1
+    resources:
+        mem_mb=8000,
+        runtime=120,
+        disk_mb=10000,
+    conda:
+        "envs/reseq.yaml"
+    shell:
+        """
+        gatk --java-options "-Xmx6g" SelectVariants -V {input.vcf} \
+          --restrict-alleles-to BIALLELIC --select-type-to-include SNP \
+          --exclude-filtered true -O {output.vcf}
+        """
+
+
+rule mask_low_confidence_genotypes_outer_flanks1mb:
+    input:
+        vcf=RESULTS / "joint" / "inversion_outer_flanks1mb" / "all_samples" / "{inversion}.flanks.pass.biallelic_snps.vcf.gz",
+        tbi=RESULTS / "joint" / "inversion_outer_flanks1mb" / "all_samples" / "{inversion}.flanks.pass.biallelic_snps.vcf.gz.tbi",
+    output:
+        vcf=RESULTS / "joint" / "inversion_outer_flanks1mb" / "all_samples" / "{inversion}.flanks.pass.gt_masked.vcf.gz",
+        tbi=RESULTS / "joint" / "inversion_outer_flanks1mb" / "all_samples" / "{inversion}.flanks.pass.gt_masked.vcf.gz.tbi",
+    threads: 1
+    resources:
+        mem_mb=8000,
+        runtime=120,
+        disk_mb=10000,
+    conda:
+        "envs/reseq.yaml"
+    params:
+        dp_min=config["calling"]["genotype_filters"]["dp_min"],
+        dp_max=config["calling"]["genotype_filters"]["dp_max"],
+        gq_min=config["calling"]["genotype_filters"]["gq_min"],
+    shell:
+        """
+        gatk --java-options "-Xmx6g" VariantFiltration -V {input.vcf} \
+          --genotype-filter-expression 'DP < {params.dp_min} || DP > {params.dp_max} || GQ < {params.gq_min}' \
+          --genotype-filter-name LOW_CONFIDENCE -O {output.vcf}.marked.vcf.gz
+        gatk --java-options "-Xmx6g" SelectVariants -V {output.vcf}.marked.vcf.gz \
+          --set-filtered-gt-to-nocall true --exclude-non-variants true -O {output.vcf}
+        rm {output.vcf}.marked.vcf.gz {output.vcf}.marked.vcf.gz.tbi
+        """
+
+
+rule merge_inversion_and_outer_flanks1mb:
+    input:
+        outer=RESULTS / "joint" / "inversion_outer_flanks1mb" / "all_samples" / "{inversion}.flanks.pass.gt_masked.vcf.gz",
+        outer_tbi=RESULTS / "joint" / "inversion_outer_flanks1mb" / "all_samples" / "{inversion}.flanks.pass.gt_masked.vcf.gz.tbi",
+        completed=RESULTS / "joint" / "inversion_flanks100kb" / "all_samples" / "{inversion}.flanks.pass.gt_masked.vcf.gz",
+        completed_tbi=RESULTS / "joint" / "inversion_flanks100kb" / "all_samples" / "{inversion}.flanks.pass.gt_masked.vcf.gz.tbi",
+        inversion=RESULTS / "joint" / "inversions" / "all_samples" / "{inversion}.pass.gt_masked.vcf.gz",
+        inversion_tbi=RESULTS / "joint" / "inversions" / "all_samples" / "{inversion}.pass.gt_masked.vcf.gz.tbi",
+    output:
+        vcf=RESULTS / "joint" / "inversions_flanked1mb" / "all_samples" / "{inversion}.pass.gt_masked.vcf.gz",
+        tbi=RESULTS / "joint" / "inversions_flanked1mb" / "all_samples" / "{inversion}.pass.gt_masked.vcf.gz.tbi",
+    log:
+        RESULTS / "logs" / "merge_inversion_and_outer_flanks1mb" / "{inversion}.log"
+    threads: 1
+    resources:
+        mem_mb=4000,
+        runtime=60,
+        disk_mb=10000,
+    conda:
+        "envs/reseq.yaml"
+    params:
+        outer_left=inversion_outer_left_flank,
+        outer_right=inversion_outer_right_flank,
+        completed_left=inversion_completed_left_flank,
+        completed_right=inversion_completed_right_flank,
+    shell:
+        r"""
+        merge_tmp=$(mktemp -d "{resources.tmpdir}/deer_mouse_merge_flanks.{wildcards.inversion}.XXXXXX")
+        trap 'rm -rf "$merge_tmp"' EXIT
+
+        bcftools view -r {params.outer_left} -Oz -o "$merge_tmp/outer_left.vcf.gz" {input.outer}
+        bcftools view -r {params.completed_left} -Oz -o "$merge_tmp/completed_left.vcf.gz" {input.completed}
+        bcftools view -r {params.completed_right} -Oz -o "$merge_tmp/completed_right.vcf.gz" {input.completed}
+        bcftools view -r {params.outer_right} -Oz -o "$merge_tmp/outer_right.vcf.gz" {input.outer}
+        bcftools concat \
+          "$merge_tmp/outer_left.vcf.gz" \
+          "$merge_tmp/completed_left.vcf.gz" \
+          {input.inversion} \
+          "$merge_tmp/completed_right.vcf.gz" \
+          "$merge_tmp/outer_right.vcf.gz" \
+          -Oz -o {output.vcf} > {log} 2>&1
+        bcftools index --tbi {output.vcf}
+        """
+
+
+rule validate_flanked_joint_vcf:
+    input:
+        vcf=RESULTS / "joint" / "inversions_flanked1mb" / "all_samples" / "{inversion}.pass.gt_masked.vcf.gz",
+        tbi=RESULTS / "joint" / "inversions_flanked1mb" / "all_samples" / "{inversion}.pass.gt_masked.vcf.gz.tbi",
+    output:
+        RESULTS / "checks" / "variant_calling" / "{inversion}.flanks1mb.ok"
+    threads: 1
+    resources:
+        mem_mb=4000,
+        runtime=60,
+        disk_mb=5000,
+    conda:
+        "envs/reseq.yaml"
+    params:
+        expected_samples=len(BIO_SAMPLES),
+        left=inversion_left_flank,
+        right=inversion_right_flank,
+        inversion=inversion_interval,
+    shell:
+        r"""
+        actual_samples=$(bcftools query -l {input.vcf} | wc -l)
+        [[ "$actual_samples" -eq {params.expected_samples} ]]
+
+        left_records=$(bcftools view -H -r {params.left} {input.vcf} | wc -l)
+        inversion_records=$(bcftools view -H -r {params.inversion} {input.vcf} | wc -l)
+        right_records=$(bcftools view -H -r {params.right} {input.vcf} | wc -l)
+        [[ "$left_records" -gt 0 ]]
+        [[ "$inversion_records" -gt 0 ]]
+        [[ "$right_records" -gt 0 ]]
+
+        printf 'samples\t%s\nleft_flank_records\t%s\ninversion_records\t%s\nright_flank_records\t%s\n' \
+          "$actual_samples" "$left_records" "$inversion_records" "$right_records" > {output}
+        """
+
+
+rule validate_joint_vcf:
+    input:
+        raw=RESULTS / "joint" / "inversions" / "all_samples" / "{inversion}.raw.all_sites.vcf.gz",
+        raw_tbi=RESULTS / "joint" / "inversions" / "all_samples" / "{inversion}.raw.all_sites.vcf.gz.tbi",
+        filtered=RESULTS / "joint" / "inversions" / "all_samples" / "{inversion}.pass.gt_masked.vcf.gz",
+        filtered_tbi=RESULTS / "joint" / "inversions" / "all_samples" / "{inversion}.pass.gt_masked.vcf.gz.tbi",
+    output:
+        RESULTS / "checks" / "variant_calling" / "{inversion}.ok"
+    threads: 1
+    resources:
+        mem_mb=4000,
+        runtime=120,
+        disk_mb=5000,
+    conda:
+        "envs/reseq.yaml"
+    params:
+        expected_samples=len(BIO_SAMPLES),
+        biological_manifest=config["biological_sample_manifest"],
+    shell:
+        r"""
+        actual_samples=$(bcftools query -l {input.filtered} | wc -l)
+        [[ "$actual_samples" -eq {params.expected_samples} ]]
+
+        diff -u \
+          <(tail -n +2 {params.biological_manifest} | cut -f1 | sort) \
+          <(bcftools query -l {input.filtered} | sort)
+
+        # GATK/tabix .tbi indexes do not necessarily store record-count
+        # metadata, in which case `bcftools index -n` incorrectly reports 0.
+        # Count records from the VCF streams so validation is independent of
+        # the index implementation that produced the accompanying .tbi files.
+        raw_records=$(bcftools view --no-header {input.raw} | wc -l)
+        variant_records=$(bcftools view --no-header {input.filtered} | wc -l)
+        [[ "$raw_records" -gt "$variant_records" ]]
+        [[ "$variant_records" -gt 0 ]]
+
+        printf 'samples\t%s\nall_site_records\t%s\nfiltered_variant_records\t%s\n' \
+          "$actual_samples" "$raw_records" "$variant_records" > {output}
+        """
+
+
+rule windowed_inversion_stats:
+    input:
+        vcf=RESULTS / "joint" / "inversions" / "all_samples" / "{inversion}.pass.gt_masked.vcf.gz",
+        tbi=RESULTS / "joint" / "inversions" / "all_samples" / "{inversion}.pass.gt_masked.vcf.gz.tbi",
+        validated=RESULTS / "checks" / "variant_calling" / "{inversion}.ok",
+        genotypes=POPGEN["published_genotypes"],
+        inversions=config["inversion_manifest"],
+        environment="envs/popgen.yaml",
+    output:
+        within=RESULTS / "popgen" / "inversions" / "{inversion}" / "windowed.within_genotype.tsv",
+        pairwise=RESULTS / "popgen" / "inversions" / "{inversion}" / "windowed.pairwise.tsv",
+        metadata=RESULTS / "popgen" / "inversions" / "{inversion}" / "windowed.metadata.json",
+    log:
+        RESULTS / "logs" / "popgen" / "{inversion}.statistics.log"
+    benchmark:
+        RESULTS / "benchmarks" / "popgen" / "{inversion}.statistics.tsv"
+    threads: 1
+    resources:
+        mem_mb=8000,
+        runtime=120,
+        disk_mb=5000,
+    params:
+        python=POPGEN["python"],
+        window_size=POPGEN["window_size"],
+        tajima_min_sites=POPGEN["tajima_min_sites"],
+    shell:
+        r"""
+        test -x {params.python}
+        {params.python} scripts/windowed_inversion_stats.py \
+          --vcf {input.vcf} \
+          --genotypes {input.genotypes} \
+          --inversions {input.inversions} \
+          --inversion {wildcards.inversion} \
+          --window-size {params.window_size} \
+          --tajima-min-sites {params.tajima_min_sites} \
+          --within-output {output.within} \
+          --pairwise-output {output.pairwise} \
+          --metadata-output {output.metadata} \
+          > {log} 2>&1
+        """
+
+
+rule plot_windowed_inversion_stats:
+    input:
+        within=RESULTS / "popgen" / "inversions" / "{inversion}" / "windowed.within_genotype.tsv",
+        pairwise=RESULTS / "popgen" / "inversions" / "{inversion}" / "windowed.pairwise.tsv",
+        metadata=RESULTS / "popgen" / "inversions" / "{inversion}" / "windowed.metadata.json",
+        environment="envs/popgen.yaml",
+    output:
+        tracks_png=RESULTS / "popgen" / "inversions" / "{inversion}" / "windowed.tracks.png",
+        tracks_pdf=RESULTS / "popgen" / "inversions" / "{inversion}" / "windowed.tracks.pdf",
+        breakpoint_zooms_png=RESULTS / "popgen" / "inversions" / "{inversion}" / "windowed.breakpoint_zooms.png",
+        breakpoint_zooms_pdf=RESULTS / "popgen" / "inversions" / "{inversion}" / "windowed.breakpoint_zooms.pdf",
+        distributions_png=RESULTS / "popgen" / "inversions" / "{inversion}" / "windowed.distributions.png",
+        distributions_pdf=RESULTS / "popgen" / "inversions" / "{inversion}" / "windowed.distributions.pdf",
+        populations_png=RESULTS / "popgen" / "inversions" / "{inversion}" / "windowed.paper_matched_by_population.png",
+        populations_pdf=RESULTS / "popgen" / "inversions" / "{inversion}" / "windowed.paper_matched_by_population.pdf",
+        all_genotypes_populations_png=RESULTS / "popgen" / "inversions" / "{inversion}" / "windowed.all_genotypes_by_population.png",
+        all_genotypes_populations_pdf=RESULTS / "popgen" / "inversions" / "{inversion}" / "windowed.all_genotypes_by_population.pdf",
+    log:
+        RESULTS / "logs" / "popgen" / "{inversion}.plotting.log"
+    benchmark:
+        RESULTS / "benchmarks" / "popgen" / "{inversion}.plotting.tsv"
+    threads: 1
+    resources:
+        mem_mb=4000,
+        runtime=60,
+        disk_mb=5000,
+    params:
+        python=POPGEN["python"],
+        smooth=POPGEN["plot_smoothing_windows"],
+        mplconfig=ROOT / ".cache" / "matplotlib",
+    shell:
+        r"""
+        test -x {params.python}
+        mkdir -p {params.mplconfig}
+        MPLCONFIGDIR={params.mplconfig} {params.python} scripts/plot_windowed_inversion_stats.py \
+          --within {input.within} \
+          --pairwise {input.pairwise} \
+          --metadata {input.metadata} \
+          --smooth-windows {params.smooth} \
+          --tracks-png {output.tracks_png} \
+          --tracks-pdf {output.tracks_pdf} \
+          --breakpoint-zooms-png {output.breakpoint_zooms_png} \
+          --breakpoint-zooms-pdf {output.breakpoint_zooms_pdf} \
+          --breakpoint-zoom-bp 250000 \
+          --distributions-png {output.distributions_png} \
+          --distributions-pdf {output.distributions_pdf} \
+          --populations-png {output.populations_png} \
+          --populations-pdf {output.populations_pdf} \
+          --all-genotypes-populations-png {output.all_genotypes_populations_png} \
+          --all-genotypes-populations-pdf {output.all_genotypes_populations_pdf} \
+          > {log} 2>&1
+        """
+
+
+rule windowed_inversion_stats_flanked1mb:
+    input:
+        vcf=RESULTS / "joint" / "inversions_flanked1mb" / "all_samples" / "{inversion}.pass.gt_masked.vcf.gz",
+        tbi=RESULTS / "joint" / "inversions_flanked1mb" / "all_samples" / "{inversion}.pass.gt_masked.vcf.gz.tbi",
+        validated=RESULTS / "checks" / "variant_calling" / "{inversion}.flanks1mb.ok",
+        genotypes=POPGEN["published_genotypes"],
+        inversions=config["inversion_manifest"],
+        environment="envs/popgen.yaml",
+    output:
+        within=RESULTS / "popgen" / "inversions_flanked1mb" / "{inversion}" / "windowed.within_genotype.tsv",
+        pairwise=RESULTS / "popgen" / "inversions_flanked1mb" / "{inversion}" / "windowed.pairwise.tsv",
+        metadata=RESULTS / "popgen" / "inversions_flanked1mb" / "{inversion}" / "windowed.metadata.json",
+    log:
+        RESULTS / "logs" / "popgen_flanked1mb" / "{inversion}.statistics.log"
+    benchmark:
+        RESULTS / "benchmarks" / "popgen_flanked1mb" / "{inversion}.statistics.tsv"
+    threads: 1
+    resources:
+        mem_mb=8000,
+        runtime=120,
+        disk_mb=5000,
+    params:
+        python=POPGEN["python"],
+        window_size=POPGEN["window_size"],
+        flank_bp=POPGEN["flank_bp"],
+        tajima_min_sites=POPGEN["tajima_min_sites"],
+    shell:
+        r"""
+        test -x {params.python}
+        {params.python} scripts/windowed_inversion_stats.py \
+          --vcf {input.vcf} \
+          --genotypes {input.genotypes} \
+          --inversions {input.inversions} \
+          --inversion {wildcards.inversion} \
+          --window-size {params.window_size} \
+          --flank-bp {params.flank_bp} \
+          --tajima-min-sites {params.tajima_min_sites} \
+          --within-output {output.within} \
+          --pairwise-output {output.pairwise} \
+          --metadata-output {output.metadata} \
+          > {log} 2>&1
+        """
+
+
+rule plot_windowed_inversion_stats_flanked1mb:
+    input:
+        within=RESULTS / "popgen" / "inversions_flanked1mb" / "{inversion}" / "windowed.within_genotype.tsv",
+        pairwise=RESULTS / "popgen" / "inversions_flanked1mb" / "{inversion}" / "windowed.pairwise.tsv",
+        metadata=RESULTS / "popgen" / "inversions_flanked1mb" / "{inversion}" / "windowed.metadata.json",
+        environment="envs/popgen.yaml",
+    output:
+        tracks_png=RESULTS / "popgen" / "inversions_flanked1mb" / "{inversion}" / "windowed.tracks.png",
+        tracks_pdf=RESULTS / "popgen" / "inversions_flanked1mb" / "{inversion}" / "windowed.tracks.pdf",
+        maple_ridge_tracks_png=RESULTS / "popgen" / "inversions_flanked1mb" / "{inversion}" / "windowed.tracks.maple_ridge.png",
+        maple_ridge_tracks_pdf=RESULTS / "popgen" / "inversions_flanked1mb" / "{inversion}" / "windowed.tracks.maple_ridge.pdf",
+        pender_tracks_png=RESULTS / "popgen" / "inversions_flanked1mb" / "{inversion}" / "windowed.tracks.pender.png",
+        pender_tracks_pdf=RESULTS / "popgen" / "inversions_flanked1mb" / "{inversion}" / "windowed.tracks.pender.pdf",
+        saturna_tracks_png=RESULTS / "popgen" / "inversions_flanked1mb" / "{inversion}" / "windowed.tracks.saturna.png",
+        saturna_tracks_pdf=RESULTS / "popgen" / "inversions_flanked1mb" / "{inversion}" / "windowed.tracks.saturna.pdf",
+        breakpoint_zooms_png=RESULTS / "popgen" / "inversions_flanked1mb" / "{inversion}" / "windowed.breakpoint_zooms.png",
+        breakpoint_zooms_pdf=RESULTS / "popgen" / "inversions_flanked1mb" / "{inversion}" / "windowed.breakpoint_zooms.pdf",
+        distributions_png=RESULTS / "popgen" / "inversions_flanked1mb" / "{inversion}" / "windowed.distributions.png",
+        distributions_pdf=RESULTS / "popgen" / "inversions_flanked1mb" / "{inversion}" / "windowed.distributions.pdf",
+        populations_png=RESULTS / "popgen" / "inversions_flanked1mb" / "{inversion}" / "windowed.paper_matched_by_population.png",
+        populations_pdf=RESULTS / "popgen" / "inversions_flanked1mb" / "{inversion}" / "windowed.paper_matched_by_population.pdf",
+        all_genotypes_populations_png=RESULTS / "popgen" / "inversions_flanked1mb" / "{inversion}" / "windowed.all_genotypes_by_population.png",
+        all_genotypes_populations_pdf=RESULTS / "popgen" / "inversions_flanked1mb" / "{inversion}" / "windowed.all_genotypes_by_population.pdf",
+    log:
+        RESULTS / "logs" / "popgen_flanked1mb" / "{inversion}.plotting.log"
+    benchmark:
+        RESULTS / "benchmarks" / "popgen_flanked1mb" / "{inversion}.plotting.tsv"
+    threads: 1
+    resources:
+        mem_mb=4000,
+        runtime=60,
+        disk_mb=5000,
+    params:
+        python=POPGEN["python"],
+        smooth=POPGEN["plot_smoothing_windows"],
+        mplconfig=ROOT / ".cache" / "matplotlib",
+        population_tracks_prefix=lambda wc: RESULTS / "popgen" / "inversions_flanked1mb" / wc.inversion / "windowed.tracks",
+    shell:
+        r"""
+        test -x {params.python}
+        mkdir -p {params.mplconfig}
+        MPLCONFIGDIR={params.mplconfig} {params.python} scripts/plot_windowed_inversion_stats.py \
+          --within {input.within} \
+          --pairwise {input.pairwise} \
+          --metadata {input.metadata} \
+          --smooth-windows {params.smooth} \
+          --tracks-png {output.tracks_png} \
+          --tracks-pdf {output.tracks_pdf} \
+          --population-tracks-prefix {params.population_tracks_prefix} \
+          --breakpoint-zooms-png {output.breakpoint_zooms_png} \
+          --breakpoint-zooms-pdf {output.breakpoint_zooms_pdf} \
+          --breakpoint-zoom-bp 250000 \
+          --distributions-png {output.distributions_png} \
+          --distributions-pdf {output.distributions_pdf} \
+          --populations-png {output.populations_png} \
+          --populations-pdf {output.populations_pdf} \
+          --all-genotypes-populations-png {output.all_genotypes_populations_png} \
+          --all-genotypes-populations-pdf {output.all_genotypes_populations_pdf} \
+          > {log} 2>&1
+        """
+
+
+rule estimate_empirical_ld_inv3_preview:
+    input:
+        vcf=RESULTS / "joint" / "inversions" / "all_samples" / "inv3.0.pass.gt_masked.vcf.gz",
+        tbi=RESULTS / "joint" / "inversions" / "all_samples" / "inv3.0.pass.gt_masked.vcf.gz.tbi",
+        samples=POPGEN["published_genotypes"],
+        script="scripts/estimate_empirical_ld_decay.py",
+        environment="envs/ld.yaml",
+    output:
+        table=RESULTS / "popgen" / "ld" / "inv3.0_preview" / "empirical_ld_decay.tsv",
+        metadata=RESULTS / "popgen" / "ld" / "inv3.0_preview" / "empirical_ld_decay.metadata.json",
+    log:
+        RESULTS / "logs" / "popgen_ld" / "inv3.0_preview.estimation.log"
+    benchmark:
+        RESULTS / "benchmarks" / "popgen_ld" / "inv3.0_preview.estimation.tsv"
+    threads: 1
+    resources:
+        mem_mb=12000,
+        runtime=240,
+        disk_mb=5000,
+        slurm_partition="compute",
+        qos="normal",
+        slurm_account="guerrerolab_cpu"
+    params:
+        python=POPGEN["python"],
+        max_distance=LD["max_distance_bp"],
+        bin_size=LD["bin_size_bp"],
+        pairs_per_bin=LD["pairs_per_bin"],
+        min_mac=LD["min_mac"],
+        seed=LD["seed"],
+    shell:
+        r"""
+        {params.python} {input.script} \
+          --vcf {input.vcf} \
+          --sample-manifest {input.samples} \
+          --populations maple_ridge,pender,saturna \
+          --max-distance-bp {params.max_distance} \
+          --bin-size-bp {params.bin_size} \
+          --pairs-per-bin {params.pairs_per_bin} \
+          --min-mac {params.min_mac} \
+          --seed {params.seed} \
+          --output {output.table} \
+          --metadata-output {output.metadata} \
+          > {log} 2>&1
+        """
+
+
+rule plot_empirical_ld_inv3_preview:
+    input:
+        table=RESULTS / "popgen" / "ld" / "inv3.0_preview" / "empirical_ld_decay.tsv",
+        metadata=RESULTS / "popgen" / "ld" / "inv3.0_preview" / "empirical_ld_decay.metadata.json",
+        script="scripts/plot_empirical_ld_decay.py",
+        environment="envs/ld.yaml",
+    output:
+        png=RESULTS / "popgen" / "ld" / "inv3.0_preview" / "empirical_ld_decay.png",
+        pdf=RESULTS / "popgen" / "ld" / "inv3.0_preview" / "empirical_ld_decay.pdf",
+    log:
+        RESULTS / "logs" / "popgen_ld" / "inv3.0_preview.plotting.log"
+    benchmark:
+        RESULTS / "benchmarks" / "popgen_ld" / "inv3.0_preview.plotting.tsv"
+    threads: 1
+    resources:
+        mem_mb=4000,
+        runtime=60,
+        disk_mb=1000,
+    params:
+        python=POPGEN["python"],
+        mplconfig=ROOT / ".cache" / "matplotlib",
+    shell:
+        r"""
+        mkdir -p {params.mplconfig}
+        MPLCONFIGDIR={params.mplconfig} {params.python} {input.script} \
+          --input {input.table} \
+          --png {output.png} \
+          --pdf {output.pdf} \
+          --title "Empirical LD decay within inv3.0 (preview)" \
+          > {log} 2>&1
+        """
+
+
+rule pilot:
+    input:
+        expand(RESULTS / "qc" / "alignment" / "{sample}.flagstat.txt", sample=PILOT),
+        expand(RESULTS / "qc" / "fastqc" / "{sample}_1P_fastqc.html", sample=PILOT),
+        expand(RESULTS / "qc" / "fastqc" / "{sample}_2P_fastqc.html", sample=PILOT),
+
+
+rule align_all:
+    input:
+        RESULTS / "checks" / "inputs.ok",
+        expand(RESULTS / "qc" / "alignment" / "{sample}.flagstat.txt", sample=SAMPLES),
+        expand(RESULTS / "qc" / "fastqc" / "{sample}_1P_fastqc.html", sample=SAMPLES),
+        expand(RESULTS / "qc" / "fastqc" / "{sample}_2P_fastqc.html", sample=SAMPLES),
+
+
+rule gvcf_all:
+    input:
+        expand(
+            RESULTS / "gvcf" / "inversions" / "{biosample}" / "{inversion}.g.vcf.gz",
+            biosample=BIO_SAMPLES,
+            inversion=INVERSIONS,
+        ),
+
+
+rule joint_call_pilot:
+    input:
+        RESULTS / "checks" / "variant_calling" / "inv3.0.ok",
+
+
+rule joint_call_inv7_2:
+    input:
+        RESULTS / "checks" / "variant_calling" / "inv7.2.ok",
+
+
+rule joint_call_inv14_0:
+    input:
+        RESULTS / "checks" / "variant_calling" / "inv14.0.ok",
+
+
+rule joint_call_inv15_0:
+    input:
+        RESULTS / "checks" / "variant_calling" / "inv15.0.ok",
+
+
+rule joint_call_inv21_0:
+    input:
+        RESULTS / "checks" / "variant_calling" / "inv21.0.ok",
+
+
+rule joint_call_inv22_0:
+    input:
+        RESULTS / "checks" / "variant_calling" / "inv22.0.ok",
+
+
+rule joint_call_all:
+    input:
+        expand(
+            RESULTS / "checks" / "variant_calling" / "{inversion}.ok",
+            inversion=INVERSIONS,
+        ),
+
+
+rule popgen_inv3:
+    input:
+        RESULTS / "popgen" / "inversions" / "inv3.0" / "windowed.within_genotype.tsv",
+        RESULTS / "popgen" / "inversions" / "inv3.0" / "windowed.pairwise.tsv",
+        RESULTS / "popgen" / "inversions" / "inv3.0" / "windowed.tracks.png",
+        RESULTS / "popgen" / "inversions" / "inv3.0" / "windowed.distributions.png",
+        RESULTS / "popgen" / "inversions" / "inv3.0" / "windowed.paper_matched_by_population.png",
+        RESULTS / "popgen" / "inversions" / "inv3.0" / "windowed.all_genotypes_by_population.png",
+
+
+rule popgen_inv3_flanked1mb:
+    input:
+        RESULTS / "popgen" / "inversions_flanked1mb" / "inv3.0" / "windowed.within_genotype.tsv",
+        RESULTS / "popgen" / "inversions_flanked1mb" / "inv3.0" / "windowed.pairwise.tsv",
+        RESULTS / "popgen" / "inversions_flanked1mb" / "inv3.0" / "windowed.tracks.png",
+        RESULTS / "popgen" / "inversions_flanked1mb" / "inv3.0" / "windowed.tracks.maple_ridge.png",
+        RESULTS / "popgen" / "inversions_flanked1mb" / "inv3.0" / "windowed.tracks.pender.png",
+        RESULTS / "popgen" / "inversions_flanked1mb" / "inv3.0" / "windowed.tracks.saturna.png",
+        RESULTS / "popgen" / "inversions_flanked1mb" / "inv3.0" / "windowed.breakpoint_zooms.png",
+        RESULTS / "popgen" / "inversions_flanked1mb" / "inv3.0" / "windowed.distributions.png",
+        RESULTS / "popgen" / "inversions_flanked1mb" / "inv3.0" / "windowed.paper_matched_by_population.png",
+        RESULTS / "popgen" / "inversions_flanked1mb" / "inv3.0" / "windowed.all_genotypes_by_population.png",
+
+
+rule empirical_ld_inv3_preview:
+    input:
+        RESULTS / "popgen" / "ld" / "inv3.0_preview" / "empirical_ld_decay.tsv",
+        RESULTS / "popgen" / "ld" / "inv3.0_preview" / "empirical_ld_decay.metadata.json",
+        RESULTS / "popgen" / "ld" / "inv3.0_preview" / "empirical_ld_decay.png",
+        RESULTS / "popgen" / "ld" / "inv3.0_preview" / "empirical_ld_decay.pdf",
+
+
+rule popgen_all:
+    input:
+        expand(
+            RESULTS / "popgen" / "inversions" / "{inversion}" / "windowed.tracks.png",
+            inversion=INVERSIONS,
+        ),
+        expand(
+            RESULTS / "popgen" / "inversions" / "{inversion}" / "windowed.distributions.png",
+            inversion=INVERSIONS,
+        ),
+        expand(
+            RESULTS / "popgen" / "inversions" / "{inversion}" / "windowed.paper_matched_by_population.png",
+            inversion=INVERSIONS,
+        ),
+        expand(
+            RESULTS / "popgen" / "inversions" / "{inversion}" / "windowed.all_genotypes_by_population.png",
+            inversion=INVERSIONS,
+        ),
+
+
+wildcard_constraints:
+    sample="|".join(SAMPLES),
+    biosample="|".join(BIO_SAMPLES),
+    population="|".join(POPS),
+    contig="|".join(contig.replace(".", r"\.") for contig in CONTIGS),
+    inversion="|".join(inversion.replace(".", r"\.") for inversion in INVERSIONS)

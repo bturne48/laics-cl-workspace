@@ -1,0 +1,20 @@
+name: deer-mouse-reseq
+channels:
+  - conda-forge
+  - bioconda
+  - defaults
+dependencies:
+  - python=3.12
+  - snakemake-minimal>=8
+  - snakemake-executor-plugin-slurm
+  - bbmap=38.96
+  - trimmomatic=0.39
+  - bwa=0.7.17
+  - samtools>=1.20
+  - bcftools>=1.20
+  - gatk4=4.2.0.0
+  - picard=2.25.0
+  - fastqc
+  - multiqc
+  - pigz
+  - sra-tools>=3.1
