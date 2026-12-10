@@ -1,0 +1,64 @@
+project: LAICS_In3RP_Payne_empirical_validation
+
+paths:
+  manifest_xlsx: /share/guerrerolab/baturne5/dgrp_pubdata/LAICS_In3RP_Payne_61_genome_download_manifest.xlsx
+  work_root: /share/guerrerolab/baturne5/dgrp_pubdata/dgn3r_payne
+  downloads: /share/guerrerolab/baturne5/dgrp_pubdata/dgn3r_payne/downloads
+  raw_3r: /share/guerrerolab/baturne5/dgrp_pubdata/dgn3r_payne/raw_3R
+  analysis_unmasked: /share/guerrerolab/baturne5/dgrp_pubdata/dgn3r_payne/payne_unmasked
+  analysis_masked: /share/guerrerolab/baturne5/dgrp_pubdata/dgn3r_payne/payne_ibd_admixture_masked
+  results: /share/guerrerolab/baturne5/dgrp_pubdata/dgn3r_payne/results
+  figures: /share/guerrerolab/baturne5/dgrp_pubdata/dgn3r_payne/figures
+
+input_checksums:
+  manifest_xlsx_sha256: bb867cd325afb800c1d5d3503a188b0e98baa45f9a1dfc1512c600c64b3c33a7
+
+archives:
+  dpgp2:
+    url: https://pooldata.genetics.wisc.edu/dpgp2_sequences.tar.bz2
+    filename: dpgp2_sequences.tar.bz2
+    md5: d1effb9920a96d936a816b37f92aaeac
+    countries: [CO, GA, GU, NG]
+  dpgp3:
+    url: https://pooldata.genetics.wisc.edu/dpgp3_sequences.tar.bz2
+    filename: dpgp3_sequences.tar.bz2
+    md5: 906d282740a56e5273a4cbc5abfb61f9
+    countries: [ZI]
+  masking:
+    url: https://johnpool.net/masking.zip
+    filename: masking.zip
+    sha256: a391ec8a5a8d13fd73061d6861baf8ea415170fd85632f6690f58dea32dc0955
+
+coordinates:
+  reference: FlyBase_release_5_dm3
+  chromosome_arm: 3R
+  expected_arm_length: 27905053
+  source_convention: one_based_inclusive
+  source_start: 12257931
+  source_end: 20569732
+  internal_convention: zero_based_half_open
+  internal_start: 12257930
+  internal_end: 20569732
+  interval_length: 8311802
+  laics_relative_range: "0 8311802"
+  window_size: 100000
+  retain_short_final_window: true
+
+masking:
+  interval_convention: one_based_inclusive
+  apply_ibd: true
+  apply_admixture: true
+  # The DGN IBD script pads detected IBD windows by about 100 kb on each side.
+  # This pipeline makes the intended padding exact in half-open coordinates.
+  ibd_flank_bp: 100000
+  admixture_flank_bp: 0
+
+statistics:
+  primary_pi_estimator: aggregate_pairwise_complete
+  minimum_group_callable_pair_fraction: 0.5
+  low_callability_action: flag_and_blank_primary
+  alphabet: ACGT
+  missing_symbol: N
+  include_unmasked_sensitivity: true
+  include_haploid_only_west_africa_sensitivity: true
+

@@ -1,0 +1,25 @@
+description: >
+  Saturna-Pender deer mouse demographic model.
+  Howell et al. (2025), Supplementary Figure S25.
+
+time_units: generations
+
+demes:
+  - name: ancestral_islands
+    epochs:
+      - start_size: 1214298
+        end_time: 7360
+
+  - name: pender
+    ancestors: [ancestral_islands]
+    epochs:
+      - start_size: 39694
+
+  - name: saturna
+    ancestors: [ancestral_islands]
+    epochs:
+      - start_size: 45372
+
+migrations:
+  - demes: [pender, saturna]
+    rate: 8.23e-6

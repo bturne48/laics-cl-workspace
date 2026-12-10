@@ -1,0 +1,12 @@
+description: >
+  Zambia D. melanogaster demographic history derived from
+  Kapopoulou et al. (2018), for initial In(3R)P LAICS validation.
+
+time_units: generations
+
+demes:
+  - name: pop0
+    description: Zambia
+    epochs:
+      - start_size: 3050122
+        end_time: 0

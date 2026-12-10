@@ -11,14 +11,27 @@ used to show simulated patterns are consistent with real data, not to fit parame
 Everything here is one git repo.
 - `simulator/`  the LAICS simulator, imported as plain files from
   https://github.com/guerreror/laics branch `smc-integration` @ `c87f08c` (2026-11-30).
-  Example demographic models (e.g. `demes_dros_ooA.yaml`) live here.
+  A second commit adds work that was uncommitted in that clone: demographic configs
+  (`SMC_input/demes_dmel_kapopoulou2018*.yaml`, `*_dros/mosq/mice.yaml`, ABC configs),
+  `tools/` (e.g. `abc_gene_flux.py`, `abc_inversion_age.py`, TMRCA/pi summaries), tests,
+  slurm launchers, and `validation/`. Build with `make` in `simulator/`; binaries (`executables/`, `*.dSYM`) are not tracked. Upstream c87f08c tracks a Mac build of `executables/labp_smc`; it was deliberately left out here.
 - `empirical/`:
-  - `dros/`       Drosophila In(2L)t, DGN Zambia (ZI) vs France (FR). See `dros/README.md`.
+  - `dros/`       Drosophila **In(3R)P**, DGN, Payne et al. 61 genomes; Kapopoulou et al. 2018
+    demography. Pipeline `scripts/01_…`–`08_…`, configs in `config/`, notes in `docs/`.
+  - `mosquito/ag3/`             Anopheles 2La, Ag1000G phase 3
   - `mosquito/ag1000g_phase1/`  Anopheles 2La, Ag1000G phase 1 (Uganda etc.)
   - `mosquito/old/`             superseded scripts, kept for reference
   - `mouse/`      deer mouse (Gulf Islands) system
-  - `paper/`      manuscript + figure scripts
+  - `paper/`      `paper.tex`, `briefs/` (per-system task briefs), figure scripts
   - `envs/`       conda environment YAMLs (export here; envs themselves are not portable)
+- `docs/handoffs/`  project handoffs; read the latest Drosophila one
+  (`DROS_LAICS_PROJECT_HANDOFF_2026-12-09.md`) before Drosophila work.
+
+## Data locations (not in git)
+| Data | Path | Notes |
+|---|---|---|
+| DGN 3R data + empirical results | `/rsstu/users/r/rfguerre/solgenomes/laics/dros/dgrp_pubdata/dgn3r_payne` | 14 GB, durable copy. Scripts and handoffs may still say `/share/guerrerolab/baturne5/dgrp_pubdata`, which is the old scratch location |
+| Dros LAICS 10k-replicate tree run | `/share/guerrerolab/baturne5/laics_output/real/parameters_dros_20261130_123603_747732` | **2.6 TB, on purgeable scratch.** Don't duplicate, merge or delete without explicit approval; keep compact summaries for future screens instead of trees |
 
 ## Simulator changes and reintegration
 `guerreror/laics` (`main`, `smc-integration`) is the non-agent version; this workspace

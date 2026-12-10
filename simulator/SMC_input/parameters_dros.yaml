@@ -1,0 +1,39 @@
+Seed: "1"
+NumberOfReplicates: "10000"
+KingmanCoal: "1"
+DriftSimulation: "0"
+
+# Provisional value to test, not estimated by dadi
+InversionAge: "1300000"
+
+# Currently assumes 1 cM/Mb
+BasesPerMorgan: "1e8"
+
+# Full 2La span in relative coordinates
+InversionRange: "0 8310000"
+
+RandomSample: "0"
+
+
+Demes:
+  pop0:
+    inversion_frequency: 0.11
+    samples:
+      standard: 20
+      inverted: 20
+
+  root:
+    # Provisional ancestral frequency; requires sensitivity analysis
+    inversion_frequency: 0.47
+
+HopInformation: "0"
+
+# Provisional gene-flux values to vary
+HomokaryotypicGeneConversionRate: "0.0000000488"
+HeterokaryotypicGeneConversionRate: "0.000000488"
+DoubleRecombinationRate: "0.000000488"
+
+TractSize: "200"
+
+SlurmMode: "1"
+SlurmConfig: "slurm_adv.yaml"

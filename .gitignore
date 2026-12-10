@@ -19,3 +19,7 @@ __pycache__/
 .claude/settings.local.json
 __MACOSX/
 
+
+# simulator build outputs (build with `make` in simulator/)
+/simulator/executables/
+*.dSYM/

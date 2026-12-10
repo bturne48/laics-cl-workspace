@@ -1,0 +1,51 @@
+description: >
+  D. melanogaster Zambia / West Africa history, best-fit model of
+  Kapopoulou, Pfeifer, Jensen & Laurent 2018, GBE 10:2338,
+  doi:10.1093/gbe/evy185 (Fig. 3a; Supp. Table 1, "Exponential growth (Z + WA),
+  asymmetric migration"). Sizes are diploid Ne, converted by the authors with
+  mu = 1.3e-9 /bp/generation. Use only with mu = 1.3e-9.
+  Their data excluded inversion carriers and SNPs inside known inversions, so
+  this is background (standard-arrangement) demography.
+doi:
+  - https://doi.org/10.1093/gbe/evy185
+
+time_units: generations
+
+demes:
+  - name: anc
+    description: Ancestral population. Ne 1,525,061 (95% CI 1,498,713-1,562,754).
+    epochs:
+      # Tsplit = 72,005 years (CI 66,607-79,373) x 10 generations/year.
+      - start_size: 1525061
+        end_time: 720050
+
+  - name: pop0
+    description: Zambia
+    ancestors: [anc]
+    epochs:
+      # Exponential growth from split to present.
+      # Split Ne 1,137,712 (CI 1,093,344-1,179,082); present 3,160,475 (CI 2,933,313-3,447,248).
+      - start_size: 1137712
+        end_size: 3160475
+        end_time: 0
+
+  - name: pop1
+    description: West Africa (Guinea, Nigeria, Cameroon, Gabon pooled)
+    ancestors: [anc]
+    epochs:
+      # Split Ne 387,349 (CI 345,979-431,717); present 3,087,547 (CI 2,720,794-3,273,891).
+      - start_size: 387349
+        end_size: 3087547
+        end_time: 0
+
+# Fig. 3a arrows give forward directions: m_Z_WA = 2.95 (Zambia -> W. Africa),
+# m_WA_Z = 1.45 (W. Africa -> Zambia). Values are dadi-scaled M = 2 * Ne(anc) * m,
+# so m = M / (2 * 1,525,061). Demes rates are backward (fraction of dest whose
+# parents are in source), which is dadi's m_ij with dest = i, source = j.
+migrations:
+  - source: pop0
+    dest: pop1
+    rate: 9.6717e-7   # 2.95 / 3,050,122 (CI 2.76-3.12)
+  - source: pop1
+    dest: pop0
+    rate: 4.7539e-7   # 1.45 / 3,050,122 (CI 1.28-1.6)

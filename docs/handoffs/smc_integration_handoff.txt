@@ -1,0 +1,306 @@
+Copy/paste this to the other agent:
+
+---
+
+## LAiCS project handoff
+
+### Repository state
+
+Working repository:
+
+```text
+/usr/local/usrapps/guerrerolab/baturne5/self_installed_programs/latestLaics-smc-integration
+```
+
+Current branch:
+
+```text
+smc-integration
+```
+
+It matches `origin/smc-integration` at commit:
+
+```text
+c87f08c allow for lower migration rates
+```
+
+The worktree is very dirty. Do not reset, clean, delete, stage, or commit anything without asking first. Important current changes include:
+
+- Modified `SMC_input/slurm_adv.yaml`
+- Modified compiled binary `executables/labp_smc`
+- Deleted older example inputs `demes_4/5.yaml` and `parameters_4/5.yaml`
+- Many untracked parameter files, analysis scripts, tests, Slurm files, outputs, and a paper draft
+- `tools/abc_inversion_age.py` is untracked
+- `tools/abc_gene_flux.py`, mosquito/drosophila ABC configs, and related validation files also exist but were not reviewed during the deer-mouse work summarized here; inspect before touching
+
+Never commit for the user unless explicitly requested.
+
+### User preferences
+
+The user prefers:
+
+- short, procedural, readable code;
+- limited abstraction;
+- clearly separated conceptual commits;
+- explanations tied directly to biological meaning;
+- preserving Naren’s naming and code organization where possible;
+- reviewing changes before committing.
+
+Avoid overengineered helpers, classes, frameworks, and verbose comments.
+
+### What LAiCS is meant to do
+
+LAiCS is a forward simulator. Its primary job is to:
+
+1. Accept demography, inversion frequencies, sampling, migration, and recombination/gene-flux parameters.
+2. Simulate genealogies.
+3. Write valid tskit `.trees` files.
+4. Let users perform downstream inference or summary-statistic analysis themselves.
+
+LAiCS is not intended to be an inversion-age inference program. ABC is an optional downstream use of its simulated trees.
+
+Each `.trees` file represents one replicate and contains all marginal trees across the simulated region—not one file per marginal tree.
+
+### Major simulator work already completed
+
+Relevant functionality now present or integrated includes:
+
+- Separate ARG and SMC execution.
+- tskit tree-sequence output.
+- Separate homokaryotypic GC, heterokaryotypic GC, and double-recombination handling.
+- SMC gene-flux tract markers and endpoint cleanup, including nested/unary-root edge cases.
+- Migration matrices precomputed from the demographic schedule.
+- Migration adjustment using population size and inversion frequency.
+- General migration destination choice rather than hard-coded pop0/pop1 transitions.
+- Population merges and changing demographic schedules.
+- Slurm array mode that divides replicates across one-CPU tasks.
+- Existing one-parameter-at-a-time `GridSearch` support.
+- Downstream scripts that calculate TMRCA, expected π, and dXY directly from `.trees`.
+
+A previously deferred edge case involved overlapping demographic/speciation events at exactly the same time. Do not assume that case is resolved without checking.
+
+### Slurm and grid-search behavior
+
+A parameter YAML enables Slurm mode with:
+
+```yaml
+SlurmMode: "1"
+SlurmConfig: "slurm_adv.yaml"
+```
+
+Normal launch:
+
+```bash
+python src/param.py \
+  --mode smc \
+  --config SMC_input/parameters_mice.yaml \
+  --demes SMC_input/demes_mice.yaml
+```
+
+`param.py` automatically invokes `tools/submit_smc_slurm.py`.
+
+`laics.slurm` can also be submitted, but it is only a short wrapper that submits the actual array.
+
+Grid search is one parameter at a time, not Cartesian. For example:
+
+```yaml
+InversionAge: "150000"
+
+GridSearch:
+  InversionAge:
+    - "100000"
+    - "150000"
+    - "200000"
+```
+
+The baseline value is the ordinary top-level value. If it appears in the grid list, its output directory receives the plain base name such as `demes_mice`; other values receive suffixed names.
+
+### Deer-mouse case study
+
+Primary inputs:
+
+```text
+SMC_input/parameters_mice.yaml
+SMC_input/demes_mice.yaml
+```
+
+Demography:
+
+- ancestral island population size: 1,214,298
+- Pender population size: 39,694
+- Saturna population size: 45,372
+- population split: 7,360 generations
+- Pender–Saturna migration: \(8.23\times10^{-6}\)
+
+Inversion configuration:
+
+- Pender inversion frequency: 0.70
+- Saturna inversion frequency: 0.65
+- ancestral inversion frequency proxy: 0.183
+- inversion length: 4.5 Mb
+- mutation rate used downstream: \(5\times10^{-9}\)
+
+Empirical-matched samples:
+
+- Pender: 4 ST, 12 INV chromosomes
+- Saturna: 4 ST, 16 INV chromosomes
+
+Gene flux used in the final run:
+
+```yaml
+HomokaryotypicGeneConversionRate: "0.0000000488"
+HeterokaryotypicGeneConversionRate: "0.00000488"
+DoubleRecombinationRate: "0.00000366"
+```
+
+Empirical whole-inversion values:
+
+| Population | π_ST | π_INV | dXY |
+|---|---:|---:|---:|
+| Pender | 0.007026538278 | 0.003411797943 | 0.013474286886 |
+| Saturna | 0.004380047890 | 0.003131855008 | 0.013444358339 |
+
+Only homokaryotype-derived empirical π values should be treated as primary because heterozygous inversion haplotypes were not phased.
+
+### Inversion-age sensitivity grid
+
+Completed grid:
+
+```text
+/share/guerrerolab/baturne5/laics_output/real/parameters_mice_20261203_161312_553434
+```
+
+It contains 1,000 replicates at each age:
+
+```text
+25k, 50k, 75k, 100k, 125k, 150k, 175k, 200k, 250k
+```
+
+Scientific trends:
+
+- π_ST barely changes with inversion age.
+- π_INV increases strongly with age.
+- dXY increases with age.
+- Young ages fit dXY but severely underpredict π_INV.
+- Approximately 125–150k provides the best compromise.
+- Saturna π_ST remains much too high at every tested age, so inversion age cannot explain that mismatch.
+
+### Optional rejection ABC
+
+Script:
+
+```text
+tools/abc_inversion_age.py
+```
+
+This is an uncommitted, simple downstream rejection-ABC script. It is not part of the simulator core.
+
+It uses four age-sensitive statistics:
+
+- Pender π_INV
+- Pender dXY
+- Saturna π_INV
+- Saturna dXY
+
+Both π_ST statistics are held out as model checks because they show little sensitivity to inversion age. This avoids excluding only the poorly fitting Saturna value post hoc.
+
+Distance:
+
+```text
+root mean square relative error across the four statistics
+```
+
+Prior:
+
+```text
+discrete uniform across tested ages
+```
+
+At 5% acceptance:
+
+| Age | Posterior |
+|---:|---:|
+| 100k | 1.1% |
+| 125k | 69.3% |
+| 150k | 29.3% |
+| 175k | 0.2% |
+
+Do not describe this as LAiCS estimating inversion age unless formal inference validation is undertaken. For the present project it is best treated as an optional sensitivity/calibration analysis.
+
+### Final illustrative run
+
+Final selected run:
+
+```text
+/share/guerrerolab/baturne5/laics_output/real/parameters_mice_20261207_105459_646965
+```
+
+Settings:
+
+- age: 132,000 generations
+- 1,000 replicates
+- HGC: \(4.88\times10^{-6}\)
+- DR: \(3.66\times10^{-6}\)
+
+Results:
+
+| Statistic | Simulated | Empirical | Difference |
+|---|---:|---:|---:|
+| Pender π_ST | 0.00736 | 0.00703 | +4.7% |
+| Pender π_INV | 0.00328 | 0.00341 | −3.9% |
+| Pender dXY | 0.01386 | 0.01347 | +2.9% |
+| Saturna π_ST | 0.00838 | 0.00438 | +91.3% |
+| Saturna π_INV | 0.00328 | 0.00313 | +4.8% |
+| Saturna dXY | 0.01390 | 0.01344 | +3.4% |
+
+The run completed successfully with 1,000 valid tree files and no logged errors.
+
+Interpretation:
+
+- Five of six empirical means are reproduced within roughly 3–5%.
+- Both π_INV values are within their simulated distributions.
+- dXY remains slightly high and empirical values lie near/below the lower tails.
+- Saturna π_ST is the only major model failure.
+- Treat 132k as an illustrative/calibrated setting, not a definitive biological age estimate.
+
+Outputs:
+
+```text
+whole_inversion_replicate_summary.csv
+whole_inversion_replicate_distributions.svg
+whole_inversion_replicate_statistics.csv
+```
+
+### Important analysis tools
+
+```text
+tools/plot_whole_inversion_replicate_distributions.py
+tools/mean_tmrca_windows.py
+tools/mean_tmrca_windows_by_population.py
+tools/abc_inversion_age.py
+```
+
+The ABC script only requires Python and PyYAML. The tree-analysis scripts require tskit and NumPy.
+
+Main environment:
+
+```bash
+source "$(conda info --base)/etc/profile.d/conda.sh"
+conda activate /usr/local/usrapps/guerrerolab/baturne5
+```
+
+### Current goals
+
+The core deer-mouse LAiCS objective is essentially complete. Remaining work should focus on presentation rather than more ad hoc tuning:
+
+1. Use the 132k run as the final forward-simulation case study.
+2. Produce clear windowed expected-π/TMRCA plots by population and arrangement.
+3. Compare those tree-derived predictions with empirical homokaryotype patterns.
+4. Document the fixed demography, frequencies, rates, and sample counts.
+5. Clearly report the Saturna π_ST mismatch as a model limitation.
+6. Decide whether the optional ABC code belongs in the repository; it is not required for LAiCS’s simulator mission.
+7. Review and organize the dirty worktree before committing anything.
+
+Do not continue tuning parameters merely to force Saturna π_ST to match, because that statistic is insensitive to inversion age and likely reflects biology or model structure absent from the current fixed-frequency neutral simulation.
+
+---

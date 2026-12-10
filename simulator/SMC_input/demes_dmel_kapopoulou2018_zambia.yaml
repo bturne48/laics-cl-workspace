@@ -1,0 +1,25 @@
+description: >
+  Zambia-only reduction of the Kapopoulou et al. 2018 (GBE 10:2338,
+  doi:10.1093/gbe/evy185) best-fit model: ancestral size plus Zambian
+  exponential growth, with West Africa and migration removed. Full model:
+  demes_dmel_kapopoulou2018.yaml. Sizes are diploid Ne at mu = 1.3e-9.
+doi:
+  - https://doi.org/10.1093/gbe/evy185
+
+time_units: generations
+
+demes:
+  - name: anc
+    description: Ancestral population (Supp. Table 1, Fig. 3a).
+    epochs:
+      # Tsplit = 72,005 years x 10 generations/year.
+      - start_size: 1525061
+        end_time: 720050
+
+  - name: pop0
+    description: Zambia
+    ancestors: [anc]
+    epochs:
+      - start_size: 1137712
+        end_size: 3160475
+        end_time: 0

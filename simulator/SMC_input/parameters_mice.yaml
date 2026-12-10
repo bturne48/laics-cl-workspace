@@ -1,0 +1,54 @@
+Seed: "1"
+NumberOfReplicates: "1000"
+KingmanCoal: "1"
+DriftSimulation: "0"
+
+# Provisional inversion age; not empirically estimated
+InversionAge: "132000"
+
+BasesPerMorgan: "1e8"
+
+# inv3.0 approximate length, relative coordinates
+InversionRange: "0 4500000"
+
+RandomSample: "0"
+
+Demes:
+  pender:
+    inversion_frequency: 0.70
+    samples:
+      standard: 4
+      inverted: 12
+
+  saturna:
+    inversion_frequency: 0.65
+    samples:
+      standard: 4
+      inverted: 16
+
+  ancestral_islands:
+    inversion_frequency: 0.183
+
+HopInformation: "0"
+
+HomokaryotypicGeneConversionRate: "0.0000000488"
+HeterokaryotypicGeneConversionRate: "0.00000488"
+DoubleRecombinationRate: "0.00000366"
+
+# Provisional tract length
+TractSize: "200"
+
+SlurmMode: "1"
+SlurmConfig: "slurm_adv.yaml"
+
+# GridSearch:
+#   InversionAge:
+#     - "25000"
+#     - "50000"
+#     - "75000"
+#     - "100000"
+#     - "125000"
+#     - "150000"
+#     - "175000"
+#     - "200000"
+#     - "250000"

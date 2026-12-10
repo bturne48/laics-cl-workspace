@@ -1,0 +1,31 @@
+description: >
+  One-parameter rejection ABC for effective between-arrangement gene flux in
+  Zambia D. melanogaster In(3R)P, conditional on a fixed inversion age and the
+  chosen demographic model.
+
+output_prefix: abc_dros_gene_flux
+
+# The replicate summary CSVs must have been generated with this mutation rate.
+# CSV files do not store that metadata, so the analysis command and provenance
+# must be checked before interpreting the posterior.
+summary_mutation_rate: 1.3e-9
+
+parameter:
+  name: effective_gene_flux_multiplier
+  fixed:
+    InversionAge: 1300000
+    HomokaryotypicGeneConversionRate: 4.88e-8
+  scaled:
+    HeterokaryotypicGeneConversionRate: 4.88e-7
+    DoubleRecombinationRate: 4.88e-7
+
+# Unmasked primary Zambia estimates across the complete 8,311,802-bp
+# In(3R)P interval. dXY and pi use aggregate pairwise-complete denominators.
+observed:
+  pop0_pi_inv: 0.007948343488697846
+  pop0_dxy_st_inv: 0.01034623007777857
+
+# Standard-arrangement pi checks the conditional demographic fit but does not
+# affect acceptance distance.
+held_out:
+  pop0_pi_st: 0.009827833702549402

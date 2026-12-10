@@ -1,0 +1,51 @@
+description: >
+  Cameroon savanna and Uganda Anopheles gambiae demographic
+  history from the Ag1000G Phase 1 joint-SFS model.
+  Best-AIC symmetric-migration optimization run.
+
+time_units: generations
+
+demes:
+  # Ancient population, constant at NI until TG.
+  - name: root
+    description: Ancestral population
+    epochs:
+      - start_size: 367110
+        end_time: 99659
+
+      # Exponential change from NI at TG to NF at the split.
+      - start_size: 367110
+        end_size: 31710315
+        end_time: 31783
+
+  # Population 1 in CMS_savanna_vs_UGS.
+  - name: cameroon_savanna
+    description: Cameroon savanna A. gambiae
+    ancestors: [root]
+    epochs:
+      # Exponential change from NI1 at the split to NF1 today.
+      - start_size: 3098698
+        end_size: 8594624
+        end_time: 0
+
+  # Population 2 in CMS_savanna_vs_UGS.
+  - name: uganda
+    description: Uganda A. gambiae
+    ancestors: [root]
+    epochs:
+      # Exponential change from NI2 at the split to NF2 today.
+      - start_size: 219272
+        end_size: 6104686
+        end_time: 0
+
+# Published symmetric post-split migration.
+#
+# Workbook value:
+#   2 * NI * m = 4.51427274
+#
+# Therefore:
+#   m = 4.51427274 / (2 * 367110)
+#     = 6.1483925e-6 per generation
+migrations:
+  - demes: [cameroon_savanna, uganda]
+    rate: 6.1483925e-6

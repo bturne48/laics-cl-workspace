@@ -1,0 +1,42 @@
+Seed: "1"
+NumberOfReplicates: "1000"
+KingmanCoal: "1"
+DriftSimulation: "0"
+
+# Provisional value to test, not estimated by dadi
+InversionAge: "2353800"
+
+# Currently assumes 1 cM/Mb
+BasesPerMorgan: "1e8"
+
+# Full 2La span in relative coordinates
+InversionRange: "0 21640000"
+
+
+
+Demes:
+  cameroon_savanna:
+    inversion_frequency: 0.576923
+    samples:
+      standard: 10
+      inverted: 10
+
+  uganda:
+    inversion_frequency: 0.621359
+    samples:
+      standard: 10
+      inverted: 10
+
+  root:
+    inversion_frequency: 0.6
+
+
+# Provisional gene-flux values to vary
+HomokaryotypicGeneConversionRate: "0.0000000488"
+HeterokaryotypicGeneConversionRate: "0.000000488"
+DoubleRecombinationRate: "0.000000488"
+
+TractSize: "200"
+
+SlurmMode: "1"
+SlurmConfig: "slurm_adv.yaml"

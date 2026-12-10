@@ -1,0 +1,40 @@
+Seed: "1"
+NumberOfReplicates: "100"
+KingmanCoal: "1"
+DriftSimulation: "0"
+
+# Provisional value to test, not estimated by dadi
+InversionAge: "1300000"
+
+# Currently assumes 1 cM/Mb
+BasesPerMorgan: "1e8"
+
+# Full 2La span in relative coordinates
+InversionRange: "0 1000000"
+
+RandomSample: "0"
+
+Demes:
+  pop0:  # Ghana
+    inversion_frequency: 0.33
+    samples:
+      standard: 1
+      inverted: 1
+
+  pop1:  # Togo
+    inversion_frequency: 0.25
+    samples:
+      standard: 1
+      inverted: 1
+
+  root:
+    # Provisional ancestral frequency; requires sensitivity analysis
+    inversion_frequency: 0
+
+HopInformation: "1"
+
+# Provisional gene-flux values to vary
+HomokaryotypicGeneConversionRate: "0.0000000244"
+HeterokaryotypicGeneConversionRate: "0"
+DoubleRecombinationRate: "0"
+TractSize: "200"
