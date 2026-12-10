@@ -1,0 +1,21 @@
+# outputs / logs / caches (data lives on solgenomes/laics, not in git)
+*.out
+*.err
+slurm-*.out
+logs/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+*.vcf*
+*.bcf
+*.bam
+*.cram
+*.zarr/
+*.npy
+*.npz
+*.h5
+.DS_Store
+# personal Claude settings
+.claude/settings.local.json
+__MACOSX/
+

@@ -1,0 +1,742 @@
+# LAICS mosquito empirical benchmark handoff
+
+## Current objective
+
+Build an empirical *Anopheles gambiae* 2La inversion benchmark for LAICS using:
+
+```text
+two geographic demes × two inversion arrangements
+```
+
+The selected system is:
+
+```text
+deme 1: Cameroon savanna
+deme 2: Uganda
+
+arrangement 1: standard/noninverted 2L+a
+arrangement 2: inverted 2La
+```
+
+The goal is to compare empirical arrangement-specific diversity and divergence with LAICS simulations under an established demographic model, then infer an effective rate of gene flux between arrangements using rejection ABC.
+
+---
+
+## Why the cohort changed
+
+Earlier work used Ag3 Ghana and Togo because those locations had good sample sizes for both 2La arrangements. That dataset was useful for PCA, LD, FST, π, and dXY exploration, but its demographic split parameters were not already established.
+
+The current preferred cohort is the published Ag1000G Phase 1 comparison:
+
+```text
+CMS_savanna versus UGS
+```
+
+This cohort has a published joint-SFS demographic model with:
+
+- Ancestral population size history
+- Split time
+- Descendant size histories
+- Symmetric migration
+
+This avoids independently fitting a new demographic model before running LAICS.
+
+Do not reuse the Ghana/Togo empirical π or dXY values for the Cameroon/Uganda ABC.
+
+---
+
+## Exact population definitions
+
+### Cameroon savanna
+
+`CMS_savanna` means:
+
+```text
+population == CMS
+region == Gado-Badzere or Zembe-Borongo
+```
+
+Do not include:
+
+- Mayos: forest
+- Daiguene: forest–savanna transition
+
+MalariaGEN describes Gado-Badzere and Zembe-Borongo as the savanna sites.  
+[MalariaGEN Cameroon study](https://www.malariagen.net/partner_study/ag1000g-cm-1/)
+
+### Uganda
+
+Use:
+
+```text
+population == UGS
+region/location == Nagongera, Tororo
+```
+
+---
+
+## Published Phase 1 2La counts and frequencies
+
+Karyotype coding:
+
+| Code | Meaning |
+|---:|---|
+| 0 | 2L+a/2L+a standard homokaryotype |
+| 1 | 2L+a/2La heterokaryotype |
+| 2 | 2La/2La inverted homokaryotype |
+
+Exact counts from the published Phase 1 per-sample karyotype and metadata tables:
+
+| Cohort | Code 0 | Code 1 | Code 2 | N | 2La frequency |
+|---|---:|---:|---:|---:|---:|
+| Cameroon savanna | 19 | 39 | 33 | 91 | 0.576923 |
+| Uganda | 15 | 48 | 40 | 103 | 0.621359 |
+
+The frequency calculation is:
+
+\[
+f(2La)=\frac{2N_{2La/2La}+N_{\mathrm{hetero}}}{2N}
+\]
+
+Thus:
+
+```yaml
+cameroon_savanna:
+  inversion_frequency: 0.576923
+
+uganda:
+  inversion_frequency: 0.621359
+```
+
+The ancestral/root frequency is not historically observed. The current best proxy is:
+
+```yaml
+root:
+  inversion_frequency: 0.60
+```
+
+This is supported by both:
+
+```text
+equal-deme mean = 0.5991
+pooled frequency = 233 / 388 = 0.6005
+```
+
+It must be described as a present-day pooled proxy, not a published ancestral estimate.
+
+---
+
+## Published demographic model
+
+Current Demes file:
+
+[demes_mosq.yaml](/usr/local/usrapps/guerrerolab/baturne5/self_installed_programs/latestLaics-smc-integration/SMC_input/demes_mosq.yaml)
+
+Model parameters:
+
+| Parameter | Value | Meaning |
+|---|---:|---|
+| NI | 367,110 | ancient ancestral size |
+| TG | 99,659 generations | beginning of ancestral growth |
+| NF | 31,710,315 | ancestral size at split |
+| TS | 31,783 generations | population split |
+| NI1 | 3,098,698 | Cameroon size at split |
+| NI2 | 219,272 | Uganda size at split |
+| NF1 | 8,594,624 | present Cameroon size |
+| NF2 | 6,104,686 | present Uganda size |
+| 2NIm | 4.51427274 | published symmetric migration parameter |
+| m | 6.1483925e-6 | per-generation migration after conversion |
+
+Conversion used:
+
+\[
+m=\frac{4.51427274}{2(367110)}
+ =6.1483925\times10^{-6}
+\]
+
+The Demes file contains:
+
+```yaml
+migrations:
+  - demes: [cameroon_savanna, uganda]
+    rate: 6.1483925e-6
+```
+
+---
+
+## Current LAICS mosquito parameter file
+
+Current file:
+
+[parameters_mosq.yaml](/usr/local/usrapps/guerrerolab/baturne5/self_installed_programs/latestLaics-smc-integration/SMC_input/parameters_mosq.yaml)
+
+Important current values:
+
+```yaml
+InversionAge: "2353800"
+BasesPerMorgan: "1e8"
+InversionRange: "0 21640000"
+
+Demes:
+  cameroon_savanna:
+    inversion_frequency: 0.576923
+    samples:
+      standard: 10
+      inverted: 10
+
+  uganda:
+    inversion_frequency: 0.621359
+    samples:
+      standard: 10
+      inverted: 10
+
+  root:
+    inversion_frequency: 0.6
+
+HomokaryotypicGeneConversionRate: "0.0000000488"
+HeterokaryotypicGeneConversionRate: "0.000000488"
+DoubleRecombinationRate: "0.000000488"
+TractSize: "200"
+```
+
+Cautions:
+
+- `InversionAge: 2353800` remains provisional.
+- `BasesPerMorgan: 1e8` assumes 1 cM/Mb.
+- The gene-flux values are explicitly provisional.
+- The `10 + 10` samples per deme are simulation sample sizes, not the empirical census sizes.
+- The full 2La interval is approximately 21.64 Mb. The commonly used coordinates are approximately:
+
+```text
+2L:20,524,058–42,165,532
+```
+
+Coordinate conventions should be checked before extracting the empirical interval.
+
+---
+
+## Gene conversion findings
+
+No directly usable natural meiotic gene-conversion initiation rate was found for this exact cohort or elsewhere in *Anopheles*.
+
+The best *Anopheles gambiae* experimental information is:
+
+- Homokaryotype recombination: about 2.0 cM/Mb
+- Heterokaryotype recombination within 2La: below 0.5 cM/Mb
+- Exchange was detected throughout much of the inversion
+- The experiment did not cleanly separate gene conversion from double crossovers
+
+[Stump et al. 2007](https://pubmed.ncbi.nlm.nih.gov/18092999/)
+
+Other *Anopheles* studies, especially *A. funestus*, show residual exchange between arrangements but do not estimate conversion initiation and tract length separately.
+
+The current values appear to be inspired by *Drosophila pseudoobscura* inversion work:
+
+- Mean conversion tract about 205 bp
+- Conversion values including approximately \(4.8\times10^{-8}\)
+
+[Drosophila inversion study](https://academic.oup.com/genetics/article-pdf/171/4/1729/42070595/genetics1729.pdf)
+
+However, that paper’s per-nucleotide conversion probability is not automatically identical to LAICS’s tract-initiation rate. Do not call the current values published mosquito rates.
+
+The tenfold elevation:
+
+```yaml
+HeterokaryotypicGeneConversionRate: 4.88e-7
+```
+
+has no clear empirical justification yet.
+
+---
+
+## Why ABC exists
+
+Generic ABC script:
+
+[abc_gene_flux.py](/usr/local/usrapps/guerrerolab/baturne5/self_installed_programs/latestLaics-smc-integration/tools/abc_gene_flux.py)
+
+It performs rejection ABC by:
+
+1. Reading simulations from a grid of gene-flux values.
+2. Calculating distances to empirical summary statistics.
+3. Retaining the closest fraction, default 5%.
+4. Estimating posterior probabilities from normalized acceptance rates.
+
+It is a one-parameter analysis: all configured between-arrangement flux rates are multiplied by the same value.
+
+Currently it scales together:
+
+```yaml
+HeterokaryotypicGeneConversionRate
+DoubleRecombinationRate
+```
+
+Therefore it estimates an:
+
+```text
+effective between-arrangement gene-flux multiplier
+```
+
+It does not separately identify gene conversion and double crossovers.
+
+This is intentional because π and dXY probably cannot uniquely distinguish those mechanisms.
+
+---
+
+## Current mosquito ABC file is not ready
+
+Current file:
+
+[abc_mosq_gene_flux.yaml](/usr/local/usrapps/guerrerolab/baturne5/self_installed_programs/latestLaics-smc-integration/SMC_input/abc_mosq_gene_flux.yaml)
+
+It is currently a copied *Drosophila* template. Problems include:
+
+```yaml
+description: >
+  poo
+```
+
+and the empirical values are still Zambia *Drosophila* values:
+
+```yaml
+observed:
+  pop0_pi_inv: 0.007948343488697846
+  pop0_dxy_st_inv: 0.01034623007777857
+
+held_out:
+  pop0_pi_st: 0.009827833702549402
+```
+
+These must not be used for mosquito ABC.
+
+---
+
+## Empirical statistics needed next
+
+The immediate missing inputs are arrangement-stratified π and dXY from the exact Phase 1 Cameroon-savanna and Uganda samples.
+
+The existing LAICS postprocessor produces these columns automatically:
+
+```text
+cameroon_savanna_pi_st
+cameroon_savanna_pi_inv
+cameroon_savanna_dxy_st_inv
+
+uganda_pi_st
+uganda_pi_inv
+uganda_dxy_st_inv
+```
+
+Recommended initial ABC structure:
+
+```yaml
+observed:
+  cameroon_savanna_pi_inv: VALUE
+  cameroon_savanna_dxy_st_inv: VALUE
+
+  uganda_pi_inv: VALUE
+  uganda_dxy_st_inv: VALUE
+
+held_out:
+  cameroon_savanna_pi_st: VALUE
+  uganda_pi_st: VALUE
+```
+
+Interpretation:
+
+- `pi_inv`: diversity within inverted chromosomes
+- `dxy_st_inv`: arrangement divergence and strongest direct gene-flux signal
+- `pi_st`: held-out demographic/model check
+
+Additional useful posterior checks, not required for the first run:
+
+- Between-deme dXY among standard chromosomes
+- Between-deme dXY among inverted chromosomes
+- Arrangement-specific FST between demes
+- Windowed π and dXY profiles
+- LD decay
+- Homokaryotype-only sensitivity analysis
+
+---
+
+## Why phased data matters
+
+Phasing is needed only when using chromosomes from heterokaryotypes.
+
+For a heterokaryotype:
+
+```text
+one haplotype is 2La
+one haplotype is 2L+a
+```
+
+An unphased `0/1` genotype does not say which allele belongs to which arrangement.
+
+For homokaryotypes:
+
+- Both chromosomes from code 0 are standard.
+- Both chromosomes from code 2 are inverted.
+- π and dXY can be calculated without phasing.
+
+Recommended progression:
+
+1. Calculate a homokaryotype-only baseline first.
+2. Then include heterokaryotype chromosomes after phased arrangement assignment.
+3. Compare the resulting empirical summary statistics.
+
+This matches the earlier project decision:
+
+- Primary natural chromosome pool: include clearly assigned heterokaryotype chromosomes.
+- Sensitivity analysis: homokaryotypes only.
+
+---
+
+## Phase 1 phased data is available
+
+The exact Ag1000G Phase 1 cohort has published phased haplotypes for all 765 wild-caught individuals.
+
+Release:
+
+[Ag1000G Phase 1 AR3](https://www.malariagen.net/data_package/ag1000g-phase1-ar3/)
+
+It is:
+
+- Open access
+- Archived
+- Not embargoed
+- Available in HDF5 and SHAPEIT formats
+- Accompanied by phasing-error summaries
+
+The newer Ag3 dataset also has rephased haplotypes, but the Phase 1 release is preferred initially because it directly matches:
+
+- The Phase 1 demographic model
+- The Phase 1 metadata
+- The published Phase 1 karyotype table
+
+Phasing gives haplotype 0 and haplotype 1, but does not inherently label them 2La and 2L+a. Heterokaryotype haplotypes still need to be scored at the 2La tag SNPs.
+
+---
+
+## Download plan
+
+The user has an `xfer` Slurm partition and prefers downloads through it.
+
+No Google credentials or Python are needed for this download. The archive is accessible over public HTTPS.
+
+The download script was provided in chat but has not been created or submitted by Codex. The user must save and submit it.
+
+Suggested filename:
+
+```text
+download_ag1000g_phase1_2L.slurm
+```
+
+Script:
+
+```bash
+#!/bin/bash
+#SBATCH --partition=xfer
+#SBATCH --job-name=ag1k_p1_2L
+#SBATCH --time=02:00:00
+#SBATCH --ntasks=1
+#SBATCH --cpus-per-task=1
+#SBATCH --mem=2G
+
+set -euo pipefail
+
+OUTDIR=/share/guerrerolab/baturne5/ag1000g_phase1_ar3
+BASE_URL=https://ngs.sanger.ac.uk/production/ag1000g/phase1/AR3
+
+mkdir -p "$OUTDIR"
+cd "$OUTDIR"
+
+curl -fL \
+    --retry 10 \
+    --retry-all-errors \
+    --continue-at - \
+    --output ag1000g.phase1.ar3.haplotypes.2L.h5 \
+    "$BASE_URL/haplotypes/main/hdf5/ag1000g.phase1.ar3.haplotypes.2L.h5"
+
+curl -fL \
+    --retry 10 \
+    --retry-all-errors \
+    --continue-at - \
+    --output samples.meta.txt \
+    "$BASE_URL/samples/samples.meta.txt"
+
+curl -fL \
+    --retry 10 \
+    --retry-all-errors \
+    --continue-at - \
+    --output samples.karyotype.txt \
+    "$BASE_URL/samples/samples.karyotype.txt"
+
+curl -fL \
+    --retry 10 \
+    --retry-all-errors \
+    --continue-at - \
+    --output AgamP3.accessible.fa \
+    "$BASE_URL/accessibility/Anopheles-gambiae-PEST_CHROMOSOMES_AgamP3.accessible.fa"
+
+printf '%s  %s\n' \
+    21eec7b9de718cbec11eebe394374726 ag1000g.phase1.ar3.haplotypes.2L.h5 \
+    d9e6fcb35faa1b1a03331fd67774d7ae samples.meta.txt \
+    e3905e28baf658a103327a6c04b7c384 samples.karyotype.txt \
+    28d7d592f1fba1ade7a568b3056b89ed AgamP3.accessible.fa |
+    md5sum -c -
+```
+
+Submit with:
+
+```bash
+sbatch download_ag1000g_phase1_2L.slurm
+```
+
+Expected total download is approximately 650 MB.
+
+Expected final validation:
+
+```text
+ag1000g.phase1.ar3.haplotypes.2L.h5: OK
+samples.meta.txt: OK
+samples.karyotype.txt: OK
+AgamP3.accessible.fa: OK
+```
+
+Do not download other chromosome arms or the whole-genome VCFs yet.
+
+---
+
+## Exact next implementation steps
+
+After the download succeeds:
+
+1. Inspect the HDF5 schema without modifying it.
+
+2. Create a new empirical-statistics script, suggested name:
+
+```text
+tools/ag1k_phase1_2la_empirical_stats.py
+```
+
+3. Inputs should be:
+
+```text
+/share/guerrerolab/baturne5/ag1000g_phase1_ar3/ag1000g.phase1.ar3.haplotypes.2L.h5
+/share/guerrerolab/baturne5/ag1000g_phase1_ar3/samples.meta.txt
+/share/guerrerolab/baturne5/ag1000g_phase1_ar3/samples.karyotype.txt
+/share/guerrerolab/baturne5/ag1000g_phase1_ar3/AgamP3.accessible.fa
+```
+
+4. Merge metadata and karyotypes using the sample identifier, expected to be `ox_code`.
+
+5. Select:
+
+```text
+Cameroon:
+population CMS
+region Gado-Badzere or Zembe-Borongo
+
+Uganda:
+population UGS
+```
+
+6. First compute homokaryotype-only statistics:
+
+```text
+code 0 → both haplotypes standard
+code 2 → both haplotypes inverted
+code 1 → exclude initially
+```
+
+7. Use scikit-allel wherever possible. The user specifically prefers scikit-allel functions over custom implementations.
+
+8. Calculate across the exact accessible 2La interval:
+
+```text
+π standard
+π inverted
+dXY standard versus inverted
+```
+
+for both demes.
+
+9. Save:
+
+- A cohort/sample table
+- Arrangement chromosome counts
+- Whole-inversion summary CSV
+- Windowed π/dXY CSV for QC
+- Provenance including coordinates, mask, estimator, and number of chromosomes
+
+10. Then add heterokaryotypes:
+
+- Extract both phased haplotypes.
+- Score each at the published 2La tag SNPs.
+- Require one standard-like and one inverted-like haplotype.
+- Check for phase-switch patterns.
+- Record pass/fail and reasons.
+- Recompute π and dXY with passing heterokaryotype-derived chromosomes.
+
+11. Compare:
+
+```text
+homokaryotypes only
+versus
+homokaryotypes + validated heterokaryotypes
+```
+
+12. Replace the copied *Drosophila* values in `abc_mosq_gene_flux.yaml`.
+
+13. Only then generate the LAICS gene-flux grid and run `abc_gene_flux.py`.
+
+---
+
+## Statistical cautions
+
+- Use the same inversion coordinates for empirical and simulated data.
+- Use the accessibility mask in empirical denominators.
+- π and dXY should use aggregate pairwise-complete denominators if matching the current simulation-summary workflow.
+- Use all available empirical chromosomes for stable estimates; simulation sample counts may remain 10 standard and 10 inverted per population.
+- Do not balance empirical groups merely to make π/dXY estimates; these estimators can use unequal sample sizes.
+- If balancing is used as a sensitivity analysis, use a fixed random seed.
+- The empirical data may contain selection within 2La, while the basic LAICS model is neutral. This is one reason to use multiple statistics and posterior checks.
+- ABC estimates are conditional on inversion age, demography, mutation rate, homokaryotypic conversion, tract length, and recombination assumptions.
+- Do not describe the ABC result as a uniquely identified gene-conversion rate. Call it effective between-arrangement gene flux.
+
+---
+
+## Existing postprocessing
+
+Simulation whole-inversion summary script:
+
+[plot_whole_inversion_replicate_distributions.py](/usr/local/usrapps/guerrerolab/baturne5/self_installed_programs/latestLaics-smc-integration/tools/plot_whole_inversion_replicate_distributions.py)
+
+It accepts one empirical tuple per population:
+
+```text
+POPULATION PI_ST PI_INV DXY
+```
+
+and writes columns such as:
+
+```text
+cameroon_savanna_pi_st
+cameroon_savanna_pi_inv
+cameroon_savanna_dxy_st_inv
+uganda_pi_st
+uganda_pi_inv
+uganda_dxy_st_inv
+```
+
+These column names are compatible with `abc_gene_flux.py`.
+
+---
+
+## User preferences and constraints
+
+- Do not run smoke tests without asking permission first.
+- Prefer Slurm for computation.
+- Use the `xfer` partition for downloads.
+- Do not assume the institution or cluster identity.
+- Do not use Colab.
+- Prefer scikit-allel for population-genetic statistics.
+- Preserve exact biological sampling units: individuals versus phased chromosomes.
+- Be explicit about small sample sizes and filtering.
+- Do not call unknown arrangements “standard”; in this case 2L+a is conventionally the standard/noninverted arrangement.
+- The user is wary of excessive filtering. Keep relatedness and strict phase filtering as sensitivity analyses where possible, and remind them downstream.
+- Existing unrelated working-tree changes belong to the user and must be preserved.
+- Use `apply_patch` for code edits.
+
+---
+
+## Immediate status
+
+The project is currently paused immediately before downloading the Phase 1 2L phased data.
+
+The next agent should first ask whether the user saved/submitted the provided `xfer` script. If it finished, inspect its Slurm output and checksum results. If it has not been submitted, help the user save and submit it.
+---
+
+## Update 2026-12-09 (brief 04, homokaryotype stage)
+
+Polarity reminder: 2La is ancestral, 2L+a is derived (Sharakhov et al. 2006). The PEST/AgamP3
+reference carries 2L+a, so REF/ALT is not ancestral/derived. LAICS "inverted" = 2L+a.
+The arrangement table near the top of this file ("standard 2L+a / inverted 2La") is superseded.
+
+Data: /share/guerrerolab/baturne5/ag1000g_phase1_ar3/ (md5 OK). The HDF5 has 773 samples:
+the 765 wild-caught plus 8 cross parents (AD02xx/AD03xx), so samples are selected by name.
+The mask is AgamP3.accessible.fa (non-N = accessible). 2L is 49,364,325 bp, 28,337,781 accessible.
+
+Interval: 2L:20,524,058-42,165,532 (AgamP3, 1-based, inclusive, 21,641,475 bp), 10,942,111 bp
+accessible. Breakpoint regions from the Sharakhov 2006 figure caption: proximal 20,524,058-20,528,089,
+distal 42,165,182-42,165,532. Both are entirely inaccessible, so the trimmed interval gives
+identical statistics.
+
+Env: /share/guerrerolab/baturne5/envs/ag1k-allel (scikit-allel 1.3.13, h5py 3.16.0), built by
+make_env_ag1k_allel.slurm on xfer.
+
+Scripts (this directory):
+- ag1k_phase1_2la_empirical_stats.py + .slurm: homokaryotypes only. Takes about 1 min.
+- diag_uganda_34mb.py + .slurm: read-only diagnostic of the Uganda dip.
+- proposal_parameters_mosq_task7.md: proposed parameters_mosq.yaml values and age sources. Not applied.
+
+Outputs in empirical_2la_phase1/: cohort_samples.tsv, chromosome_counts.tsv,
+whole_inversion_summary_homokaryotypes.csv, windowed_50kbacc_homokaryotypes.csv,
+windowed_50kbacc_pi_dxy_homokaryotypes.{png,svg}, provenance_homokaryotypes.json,
+diag_uganda_34mb_profile.tsv. The windowed_100kb_* files are from the first run; they used a 50%
+accessibility flag that dropped half the windows, so they are superseded.
+
+Estimator: allel sequence_diversity/divergence with is_accessible. There are 0 missing haplotype
+calls, so this equals the fly pipeline's aggregate pairwise-complete estimator. Windows: 218 windows
+of 50,000 accessible bases each (equally_accessible_windows), none excluded.
+
+Counts reproduced: CMS savanna 19/39/33 (f 2L+a 0.423077), UGS 15/48/40 (f 2L+a 0.378641).
+Stage-1 chromosomes: CMS 66 2La + 38 2L+a; UGS 80 2La + 30 2L+a. No relatedness or phase filters.
+
+Whole-inversion results (homokaryotypes):
+  CMS savanna: pi 2La 0.006928, pi 2L+a 0.006809, dXY 0.010757
+  Uganda:      pi 2La 0.006695, pi 2L+a 0.006622, dXY 0.010776
+  between demes dXY: 2La 0.006980, 2L+a 0.006859 (little geographic structure within an arrangement)
+
+Windowed pattern: pi in both arrangements is center-high (~0.008 around 28-33 Mb) and lower near
+the breakpoints (~0.005-0.006). dXY is ~0.011 and roughly flat. The figure lacks a smoothed
+trend line, so judge shape cautiously.
+
+Uganda 2La sweep-like dip at 2L:33.9-34.4 Mb: pi drops to ~0.0012-0.003 in Uganda 2La only. It is
+absent in Uganda 2L+a and in Cameroon. At 33.9-34.15 Mb, 60 of 80 Uganda 2La chromosomes (35 of 40
+individuals) lie within 1% per-SNP distance of one haplotype, and 40 lie within 0.5%. Sharing decays
+within ~0.5 Mb either side. The carriers are no more similar than random pairs outside the region,
+so this is not relatedness. It looks like a selective sweep on 2La background in Uganda. Effect on
+the whole-inversion Uganda pi 2La: 0.006697 with, 0.006806 without 33.65-34.65 Mb (1.6%). Not
+removed; flag it in any ABC or posterior check that uses windowed stats.
+
+Open:
+- Task 5, heterokaryotypes: label haplotypes with SNPs that separate the arrangements in the
+  homokaryotypes, checked window-by-window for phase switches, cross-checked against the Love et al.
+  2019 compkaryo tags.
+- Task 7 is proposal only: InversionRange 0 21641475, frequencies as 2L+a, matching sample counts.
+  BasesPerMorgan 1e8 vs 2 cM/Mb (Stump 2007) needs a decision.
+- No explicit published age for 2L+a found. Candidates are in the proposal file. A rough
+  (dXY - pi)/2mu with mu = 3.5e-9 gives ~0.57M generations as a flux-ignoring minimum; do not use
+  it as InversionAge.
+- No LAICS mosquito runs until brief 01's size/growth fixes land.
+
+Later 2026-12-09: the figure now includes 2 Mb collinear flanks on each side (25 left and 31 right windows,
+column 'region' in the windowed CSV; inversion windows unchanged), plus a grey line for whole-2L pi
+(pooled homokaryotypes; whole_2L rows in the summary CSV). Flank means: pi ~0.0088-0.0094 for both
+arrangement groups vs ~0.0066-0.0069 inside the inversion. pi drops sharply at both breakpoints.
+dXY between carrier groups is ~0.009 (about equal to pi) in the flanks, rising toward the left breakpoint
+over ~2 Mb. The pooled whole-2L line is inflated by between-arrangement divergence inside the
+inversion; a flanks-only reference may be better.
+Update: flanks widened to 5 Mb (65 left, 76 right windows). The grey line is now pi over 2L outside the
+inversion, pooled homokaryotypes: Uganda 0.00778, CMS 0.00816 (2L_outside_inversion rows in the summary
+CSV). 5 Mb flank means: pi ~0.0088-0.0093, dXY ~0.009-0.0093 (about equal to pi). The flanking 5 Mb are
+more diverse than the rest of 2L.
+Update: grey reference line removed from the figure; the 5 Mb flanks serve as the collinear comparison. The pi rows for whole 2L and 2L outside the inversion stay in the summary CSV.
+Check (check_physical_windows.py, job 2511176): fixed 100 kb physical windows ±5 Mb, lines broken where
+<10 kb accessible, plus an accessibility track (empirical_2la_phase1/check_physical_100kb_*). The
+accessible-weighted window means reproduce the whole-inversion values exactly. All patterns from the
+50 kb-accessible figure persist. Gaps: 2L:30.02-30.12 Mb has 0 accessible bases, and 37.32 Mb has 6,888
+accessible bases with pi ~0.0125 in both arrangements and both demes, likely an artifact next to an
+inaccessible block; it is the source of the ~37.3 Mb spike. Accessibility is 0.51 inside the inversion vs
+0.71 in the flanks, and only 0.15-0.28 in the first 400 kb after the proximal breakpoint.

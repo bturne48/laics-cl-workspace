@@ -1,0 +1,16 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(squeue:*)",
+      "Bash(sacct:*)",
+      "Bash(df -h:*)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)"
+    ],
+    "deny": [
+      "Bash(rm -rf /rsstu/*)",
+      "Bash(git push --force:*)"
+    ]
+  }
+}
