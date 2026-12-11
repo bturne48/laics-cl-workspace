@@ -740,3 +740,30 @@ accessible-weighted window means reproduce the whole-inversion values exactly. A
 accessible bases with pi ~0.0125 in both arrangements and both demes, likely an artifact next to an
 inaccessible block; it is the source of the ~37.3 Mb spike. Accessibility is 0.51 inside the inversion vs
 0.71 in the flanks, and only 0.15-0.28 in the first 400 kb after the proximal breakpoint.
+
+---
+
+## Update 2026-12-11: demography verified against the published model
+
+- The mosquito demography comes from Ag1000G Phase 1 Supplementary Table 2 (MOESM4), row
+  CMS_savanna_vs_UGS / sym_mig / rep 3 (best AIC). All 10 values match. But TS and TG are YEARS
+  (11 generations/year, mu 3.5e-9; supplement 8.2.2), not generations. demes_mosq.yaml was therefore
+  11x too recent. Correct values in generations: TS 349,611, TG 1,096,249.
+- The fitting code integrates ancestral growth only over Tg, so the fitted ancestor at the split is
+  ~7.65M. The user chose the published NF = 31.7M.
+- New files (uncommitted):
+  - simulator/SMC_input/demes_mosq_phase1_corrected.yaml: the published model in generations
+    (diploid, exponential)
+  - simulator/tools/discretize_demes_for_laics.py: sizes x2, exponential epochs as constant steps
+  - simulator/SMC_input/demes_mosq_phase1_laics.yaml: the LAICS input made by the tool
+    (48/11/35 steps for root/CMS/UGS). The integrated coalescence rate matches the exact model to ~1e-7.
+  - param.py's own converter functions parse it to: popSizeVec 16404490 11638355; split at 349611 with
+    the ancestor at 60459934; 91 size changes.
+- demes_mosq.yaml (the user's 12:52 edit doubled only the daughter start sizes) is superseded. Runs made
+  with it, including parameters_mosq_20261211_*, have times 11x too recent and no growth.
+- Checked in code: BasesPerMorgan has no effect in SMC mode (r hardcoded 1e-8 in smc.cpp). Decision:
+  keep 1e8.
+- Decisions are recorded in README.md (new). Provisional InversionAge 2353800 is "from He 2015" (per
+  the parameters_mosq.yaml comment); check its units, since 2353800/11 ≈ 213,982 years.
+- Copies of the supplement, table and fitting scripts are in session scratch (purgeable):
+  /gpfs_common/share01/guerrerolab/baturne5/tmp/claude-507863/s/078425025175/scratchpad/ag1k_supp/

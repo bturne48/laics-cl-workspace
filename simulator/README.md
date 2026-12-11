@@ -26,8 +26,6 @@ as ABC, are computed downstream from those files.
 | `SMC_input/` | SMC configs as pairs, plus controls for slurm mode `slurm_adv.yaml` |
 | `ARG_input/` | ARG-mode config pair |
 | `tools/` | batch runner, Slurm submitter, and downstream `.trees` analysis scripts |
-| `tests/` | Python tests for the launcher and tools |
-| `validation/` | ARG validation runs (balancing selection, homokaryotypic GC) *probably remove before final version |
 | `executables/` | compiled build output |
 
 Two modes:
@@ -72,7 +70,7 @@ Reminder: you will need to enter your conda env before running, whether on slurm
 conda activate <env>
 ```
 
-### One config pair, locally
+### One config pair
 
 ```bash
 python src/param.py --mode smc \
@@ -81,7 +79,7 @@ python src/param.py --mode smc \
     --output-dir batch_outputs/dros_test
 ```
 
-### Every pair in `SMC_input/`
+### Batch pair in `SMC_input/`
 
 ```bash
 make run-smc        # = python tools/run_smc_batch.py --input-dir SMC_input --output-dir batch_outputs
@@ -121,11 +119,7 @@ GridSearch:
   InversionAge: ["100000", "150000", "200000"]
 ```
 
-Each listed value is a separate scenario, with all other settings at baseline. This is **not a
-Cartesian product**. The baseline itself runs only if its value is in the list; it then gets
-the plain folder name, and other values get suffixed names. Keys are dotted YAML paths, so you can target nested values such as
-`Demes.pop0.inversion_frequency`, or a demes field by deme name. `GridSearch` can go in either
-file. Grid search works both locally and in Slurm mode.
+Each listed value is a separate scenario, with all other settings at baseline.   Grid search works both locally and in Slurm mode.
 
 ---
 
@@ -177,7 +171,7 @@ Demes:
       standard: 20
       inverted: 20
 
-  pop0:
+  pop1:
     inversion_frequency: 0.45
     samples: 
       standard: 20
@@ -185,10 +179,7 @@ Demes:
 
   pop01:
     inversion_frequency: 0.33
-    samples: 
-      standard: 20
-      inverted: 20
-  
+
   root:                       
     inversion_frequency: 0.1 
 ```
@@ -209,8 +200,7 @@ ignores them. -->
 | `*_dros.yaml`, `demes_dmel_kapopoulou2018*.yaml` | *D. melanogaster* (Kapopoulou et al. 2018 demography; Zambia-only variant) |
 | `*_mosq.yaml` | *Anopheles* 2La |
 | `*_mice.yaml` | deer mouse inv3.0 (Pender/Saturna) |
-| `demes_balancing_selection.yaml`, `parameters_arg_balancing.yaml` | balancing-selection validation |
-| `*_4.yaml`, `*_5.yaml`, `parameters.yaml` | generic examples |
+| `demes.yaml` + `parameters.yaml`, `*_4.yaml` | generic examples |
 <!-- | `abc_*_gene_flux.yaml` | configs for `tools/abc_gene_flux.py` | -->
 
 ---
@@ -232,11 +222,8 @@ ignores them. -->
 | `mean_tmrca_windows.py` | mean pairwise TMRCA in genomic windows across replicates |
 | `mean_tmrca_windows_by_population.py` | the same, split into ST-ST / INV-INV / ST-INV within each population, with optional plot |
 | `plot_whole_inversion_replicate_distributions.py` | per-replicate whole-inversion π and dXY distributions, optionally against empirical values |
-| `summarize_pairwise_trees.py`, `summarize_pair_category_batch.py`, `merge_pair_category_batches.py` | pairwise / pair-category TMRCA summaries for batched runs |
-| `plot_pairwise_pi_scenarios.py` | overlay expected π for ST/ST, ST/INV, INV/INV runs |
 | `compare_dros_empirical_pi.py` | Drosophila: simulated arrangement π vs empirical DGN π |
-| `abc_inversion_age.py`, `abc_gene_flux.py` | optional rejection ABC over a grid of runs (downstream use, not part of the simulator) |
-| `materialize_smc_batch.py`, `materialize_pairwise_replicate.py` | write deterministic sub-configs from a larger config |
+| `abc_inversion_age.py`, `abc_gene_flux.py` | optional rejection ABC over a grid of runs, using the per-replicate CSVs from `plot_whole_inversion_replicate_distributions.py` (downstream use, not part of the simulator) |
 | `plot_arg_expected_pi.py`, `plot_arg_homokaryotypic_gc.py`, `arg_tree_generation.py` | ARG-mode outputs and validation (`make run-arg`, `make render-arg`) |
 
 The `.trees` readers take a run folder; the window and distribution scripts also accept
@@ -259,5 +246,5 @@ python -m unittest discover tests     # or: python -m pytest tests/
   summaries rather than raw trees when you can.
 - Rerunning into the same output directory **deletes** the old `smc_trees/` there first.
 - `make delete-op` removes stray `genetree_*` files from the repo root (from ARG runs).
-- Slurm launchers here (`laics*.slurm`, `analyze_*.slurm`) and `slurm_adv.yaml`
-  `OutputRoot` contain user-specific paths. Edit them before use.
+- `laics.slurm` and the `OutputRoot` in `slurm_adv.yaml` contain user-specific paths. Edit
+  them before use.
