@@ -169,6 +169,10 @@ def main():
             demes_base, demes_grid = strip_grid(load_yaml(demes_file))
             params_base, params_grid = strip_grid(load_yaml(params_file))
             runs = []
+            # Slurm mode: the temp copy lives elsewhere, so pin SlurmConfig to the original folder
+            slurm_config = str(params_base.get("SlurmConfig", "")).strip()
+            if slurm_config and not Path(slurm_config).expanduser().is_absolute():
+                params_base["SlurmConfig"] = str((params_file.parent / slurm_config).resolve())            
             if demes_grid:
                 for name, doc, _, _ in grid_variants(demes_base, demes_grid, "demes"):
                     runs.append((name, doc, params_base))
@@ -221,7 +225,6 @@ def main():
                 collect_outputs(result_dir)
                 print(f"Saved outputs to {result_dir}", flush=True)
 
-    print(f"\nBatch complete. Results are in {output_dir}", flush=True)
     return 0
 
 
